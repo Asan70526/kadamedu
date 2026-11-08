@@ -1,0 +1,85 @@
+# =============================================================================
+# KADAMEDU — Git ignore (safe for GitHub)
+# Secrets, runtime data, dependencies and build artifacts stay local.
+# =============================================================================
+
+# --- dependencies -------------------------------------------------------------
+node_modules/
+vendor/
+composer.phar
+
+# --- environment & secrets ----------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.test.example
+*.pem
+*.p12
+*.key
+auth.json
+login.json
+credentials.json
+service-account*.json
+
+# --- messaging sessions (Baileys / GramJS / Meta encrypted tokens) ------------
+.data/
+*.enc
+*.wazzup.json
+green-api.json
+**/green-api.json
+
+# --- user uploads & backups ---------------------------------------------------
+uploads/
+backups/
+
+# --- build output -------------------------------------------------------------
+dist/
+build/
+out/
+.next/
+.turbo/
+*.tsbuildinfo
+
+# --- local databases / dumps --------------------------------------------------
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+packages/database/prisma/*.db
+packages/database/prisma/*.db-journal
+dump.sql
+*.dump
+
+# --- logs & caches ------------------------------------------------------------
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.cache/
+.eslintcache
+
+# --- tests / coverage ---------------------------------------------------------
+coverage/
+playwright-report/
+test-results/
+.phpunit.result.cache
+.phpunit.cache/
+
+# --- IDE / OS -----------------------------------------------------------------
+.vscode/
+.idea/
+.fleet/
+.zed/
+.nova/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- local tunnel / ops leftovers ---------------------------------------------
+.cloudflared/
+tmp/
+temp/
+.temp/

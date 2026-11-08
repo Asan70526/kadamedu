@@ -1,0 +1,44 @@
+{
+  "name": "kadamedu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KADAMEDU — unified education platform: public website, CRM and API",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "postinstall": "npm run build:shared",
+    "dev": "concurrently -k -n API,WEB,CRM -c blue,green,magenta \"npm:dev:api\" \"npm:dev:web\" \"npm:dev:crm\"",
+    "dev:api": "npm run start:dev --workspace @kadamedu/api",
+    "dev:web": "npm run dev --workspace @kadamedu/web",
+    "dev:crm": "npm run dev --workspace @kadamedu/crm",
+    "build": "npm run build --workspace @kadamedu/shared && npm run build --workspace @kadamedu/api && npm run build --workspace @kadamedu/web && npm run build --workspace @kadamedu/crm",
+    "build:shared": "npm run build --workspace @kadamedu/shared",
+    "db:generate": "npm run db:generate --workspace @kadamedu/database",
+    "db:migrate": "npm run db:migrate --workspace @kadamedu/database",
+    "db:deploy": "npm run db:deploy --workspace @kadamedu/database",
+    "db:seed": "npm run db:seed --workspace @kadamedu/database",
+    "db:studio": "npm run db:studio --workspace @kadamedu/database",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md,css}\"",
+    "test": "npm run test --workspace @kadamedu/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.6.2",
+    "typescript": "5.9.3"
+  },
+  "allowScripts": {
+    "prisma@6.19.3": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true
+  }
+}

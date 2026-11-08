@@ -1,0 +1,747 @@
+// KADAMEDU — PostgreSQL schema
+// Prisma 6.19.x. All money values are Decimal to avoid floating point errors.
+// Personal data: phone numbers are stored normalized; channel credentials are encrypted by the API.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  MANAGER
+  SUPERVISOR
+}
+
+enum Language {
+  RU
+  KK
+  EN
+}
+
+enum LeadStatus {
+  NEW
+  FIRST_CONTACT
+  CONSULTATION
+  TRIAL_BOOKED
+  TRIAL_COMPLETED
+  AWAITING_PAYMENT
+  ENROLLED
+  REJECTED
+}
+
+enum LeadSource {
+  SITE
+  WHATSAPP
+  INSTAGRAM
+  TELEGRAM
+  MANUAL
+  REFERRAL
+}
+
+enum ChannelType {
+  WHATSAPP
+  INSTAGRAM
+  TELEGRAM
+}
+
+enum ChannelStatus {
+  DISCONNECTED
+  CONNECTING
+  CONNECTED
+  ERROR
+}
+
+enum ConversationStatus {
+  OPEN
+  PENDING
+  CLOSED
+}
+
+enum AiMode {
+  AUTO
+  SUGGEST
+  MANUAL
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  DOCUMENT
+  AUDIO
+  STICKER
+  LOCATION
+  SYSTEM
+}
+
+enum MessageStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum SuggestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum StudentStatus {
+  ACTIVE
+  PAUSED
+  GRADUATED
+  LEFT
+}
+
+enum AppointmentType {
+  TRIAL
+  REGULAR
+  CONSULTATION
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+// ---------------------------------------------------------------------------
+// Site content & settings
+// ---------------------------------------------------------------------------
+
+model SiteSettings {
+  id           String   @id @default("singleton")
+  orgName      String   @default("KADAMEDU")
+  tagline      String   @default("")
+  description  String   @default("")
+  phone        String   @default("")
+  email        String   @default("")
+  whatsapp     String   @default("")
+  instagram    String   @default("")
+  telegram     String   @default("")
+  legalAddress String   @default("")
+  bin          String   @default("")
+  workHours    String   @default("")
+  updatedAt    DateTime @updatedAt
+  updatedById  String?
+  updatedBy    User?    @relation("SiteSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("site_settings")
+}
+
+model Branch {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  city        String    @default("")
+  address     String    @default("")
+  phone       String    @default("")
+  email       String    @default("")
+  whatsapp    String    @default("")
+  workHours   String    @default("")
+  mapEmbedUrl String?
+  routeUrl    String?
+  lat         Float?
+  lng         Float?
+  photos      String[]  @default([])
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  clients         Client[]
+  leads           Lead[]
+  students        Student[]
+  users           User[]
+  appointments    Appointment[]
+  testimonials    Testimonial[]
+  knowledge       KnowledgeBaseEntry[]
+
+  @@index([isActive, sortOrder])
+  @@map("branches")
+}
+
+model Course {
+  id               String   @id @default(cuid())
+  title            String
+  slug             String   @unique
+  shortDescription String   @default("")
+  description      String   @default("")
+  ageFrom          Int?
+  ageTo            Int?
+  icon             String?
+  coverImage       String?
+  isActive         Boolean  @default(true)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  programs      Program[]
+  teachers      Teacher[]
+  leads         Lead[]
+  students      Student[]
+  appointments  Appointment[]
+  knowledge     KnowledgeBaseEntry[]
+
+  @@index([isActive, sortOrder])
+  @@map("courses")
+}
+
+model Program {
+  id             String   @id @default(cuid())
+  title          String
+  slug           String   @unique
+  courseId       String
+  description    String   @default("")
+  durationMonths Int?
+  lessonsPerWeek Int?
+  format         String   @default("")
+  priceNote      String   @default("")
+  isActive       Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  leads  Lead[]
+
+  @@index([courseId, isActive])
+  @@map("programs")
+}
+
+model Teacher {
+  id              String   @id @default(cuid())
+  name            String
+  photo           String?
+  bio             String   @default("")
+  specialization  String   @default("")
+  experienceYears Int?
+  isActive        Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  courses Course[]
+
+  @@index([isActive, sortOrder])
+  @@map("teachers")
+}
+
+model Testimonial {
+  id          String   @id @default(cuid())
+  authorName  String
+  childName   String   @default("")
+  text        String
+  rating      Int      @default(5)
+  branchId    String?
+  isPublished Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@index([isPublished, sortOrder])
+  @@map("testimonials")
+}
+
+model Faq {
+  id          String   @id @default(cuid())
+  question    String
+  answer      String
+  category    String   @default("")
+  isPublished Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isPublished, sortOrder])
+  @@map("faqs")
+}
+
+// ---------------------------------------------------------------------------
+// Users & security
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  phone        String?
+  role         Role      @default(MANAGER)
+  branchId     String?
+  avatarUrl    String?
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  branch               Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  refreshTokens        RefreshToken[]
+  assignedClients      Client[]  @relation("ClientManager")
+  assignedLeads        Lead[]    @relation("LeadManager")
+  assignedConversations Conversation[] @relation("ConversationAssignee")
+  connectedChannels    Channel[]  @relation("ChannelConnectedBy")
+  sentMessages         Message[] @relation("MessageSender")
+  reviewedSuggestions  AISuggestion[] @relation("SuggestionReviewer")
+  stageChanges         LeadStageHistory[] @relation("StageChangedBy")
+  activities           Activity[] @relation("ActivityActor")
+  notifications        Notification[]
+  managedStudents      Student[] @relation("StudentManager")
+  appointments         Appointment[] @relation("AppointmentManager")
+  knowledgeEntries     KnowledgeBaseEntry[] @relation("KnowledgeAuthor")
+  siteSettingsUpdated  SiteSettings[] @relation("SiteSettingsUpdatedBy")
+
+  @@index([role, isActive])
+  @@index([branchId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+  userAgent    String?
+  ip           String?
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Clients, children, leads, students
+// ---------------------------------------------------------------------------
+
+model Client {
+  id              String     @id @default(cuid())
+  parentName      String
+  phone           String
+  phoneNormalized String     @unique
+  email           String?
+  language        Language   @default(RU)
+  source          LeadSource @default(SITE)
+  branchId        String?
+  managerId       String?
+  notes           String     @default("")
+  tags            String[]   @default([])
+  avatarUrl       String?
+  lastSeenAt      DateTime?
+  consentAt       DateTime?
+  lastContactAt   DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  branch        Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  manager       User?          @relation("ClientManager", fields: [managerId], references: [id], onDelete: SetNull)
+  children      Child[]
+  leads         Lead[]
+  conversations Conversation[]
+  students      Student[]
+  appointments  Appointment[]
+  activities    Activity[]
+
+  @@index([branchId])
+  @@index([managerId])
+  @@index([createdAt])
+  @@map("clients")
+}
+
+model Child {
+  id        String   @id @default(cuid())
+  clientId  String
+  name      String
+  birthDate DateTime?
+  age       Int?
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client       Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  leads        Lead[]
+  students     Student[]
+  appointments Appointment[]
+
+  @@index([clientId])
+  @@map("children")
+}
+
+model Lead {
+  id             String     @id @default(cuid())
+  number         Int        @unique @default(autoincrement())
+  clientId       String
+  childId        String?
+  branchId       String?
+  courseId       String?
+  programId      String?
+  managerId      String?
+  parentName     String
+  phone          String
+  childName      String
+  childAge       Int?
+  comment        String     @default("")
+  source         LeadSource @default(SITE)
+  status         LeadStatus @default(NEW)
+  kanbanPosition Float      @default(0)
+  lostReason     String?
+  nextActionAt   DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  closedAt       DateTime?
+
+  client     Client    @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  child      Child?    @relation(fields: [childId], references: [id], onDelete: SetNull)
+  branch     Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  course     Course?   @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  program    Program?  @relation(fields: [programId], references: [id], onDelete: SetNull)
+  manager    User?     @relation("LeadManager", fields: [managerId], references: [id], onDelete: SetNull)
+  history    LeadStageHistory[]
+  conversations Conversation[]
+  appointments  Appointment[]
+  activities    Activity[]
+
+  @@index([status, kanbanPosition])
+  @@index([managerId, status])
+  @@index([branchId])
+  @@index([courseId])
+  @@index([createdAt])
+  @@map("leads")
+}
+
+model LeadStageHistory {
+  id          String      @id @default(cuid())
+  leadId      String
+  fromStatus  LeadStatus?
+  toStatus    LeadStatus
+  changedById String?
+  note        String      @default("")
+  createdAt   DateTime    @default(now())
+
+  lead      Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  changedBy User? @relation("StageChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@map("lead_stage_history")
+}
+
+model Student {
+  id         String        @id @default(cuid())
+  clientId   String
+  childId    String
+  courseId   String?
+  branchId   String?
+  managerId  String?
+  status     StudentStatus @default(ACTIVE)
+  monthlyFee Decimal?      @db.Decimal(12, 2)
+  enrolledAt DateTime      @default(now())
+  notes      String        @default("")
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  client       Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  child        Child         @relation(fields: [childId], references: [id], onDelete: Restrict)
+  course       Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  manager      User?         @relation("StudentManager", fields: [managerId], references: [id], onDelete: SetNull)
+  appointments Appointment[]
+
+  @@index([branchId, status])
+  @@index([childId])
+  @@map("students")
+}
+
+// ---------------------------------------------------------------------------
+// Messaging
+// ---------------------------------------------------------------------------
+
+model Channel {
+  id                   String        @id @default(cuid())
+  type                 ChannelType
+  name                 String
+  provider             String        @default("baileys")
+  externalChannelId    String?
+  status               ChannelStatus @default(DISCONNECTED)
+  statusMessage        String?
+  accountLabel         String?
+  connectedByUserId    String?
+  credentialsEncrypted String?
+  isActive             Boolean       @default(true)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  connectedBy   User?          @relation("ChannelConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  conversations Conversation[]
+  messages      Message[]
+
+  @@unique([provider, externalChannelId])
+  @@index([type, isActive])
+  @@index([connectedByUserId])
+  @@map("channels")
+}
+
+model Conversation {
+  id             String             @id @default(cuid())
+  channelId      String
+  externalChatId String
+  clientId       String?
+  leadId         String?
+  assignedUserId String?
+  status         ConversationStatus @default(OPEN)
+  aiMode         AiMode             @default(SUGGEST)
+  aiEnabled      Boolean            @default(true)
+  subject        String?
+  unreadCount    Int                @default(0)
+  lastMessageAt  DateTime           @default(now())
+  lastInboundAt  DateTime?
+  closedAt       DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  channel      Channel        @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  client       Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  lead         Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  assignedUser User?          @relation("ConversationAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  messages     Message[]
+  suggestions  AISuggestion[]
+  activities   Activity[]
+
+  @@unique([channelId, externalChatId])
+  @@index([lastMessageAt])
+  @@index([assignedUserId, status])
+  @@index([clientId])
+  @@map("conversations")
+}
+
+model Message {
+  id              String           @id @default(cuid())
+  conversationId  String
+  channelId       String
+  direction       MessageDirection
+  type            MessageType      @default(TEXT)
+  text            String           @default("")
+  attachments     Json?
+  meta            Json?
+  externalId      String?
+  status          MessageStatus    @default(PENDING)
+  error           String?
+  isInternalNote  Boolean          @default(false)
+  senderUserId    String?
+  aiGenerated     Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  sentAt          DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  channel      Channel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  senderUser   User?        @relation("MessageSender", fields: [senderUserId], references: [id], onDelete: SetNull)
+  suggestions  AISuggestion[] @relation("SuggestionSourceMessage")
+
+  @@unique([channelId, externalId])
+  @@index([conversationId, createdAt])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+model AISuggestion {
+  id             String           @id @default(cuid())
+  conversationId String
+  sourceMessageId String?
+  proposedText   String
+  language       Language         @default(RU)
+  model          String?
+  confidence     Float?
+  status         SuggestionStatus @default(PENDING)
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime         @default(now())
+
+  conversation  Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sourceMessage Message?     @relation("SuggestionSourceMessage", fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  reviewedBy    User?        @relation("SuggestionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, status])
+  @@map("ai_suggestions")
+}
+
+// ---------------------------------------------------------------------------
+// AI, knowledge base, automation
+// ---------------------------------------------------------------------------
+
+model KnowledgeBaseEntry {
+  id        String   @id @default(cuid())
+  category  String
+  question  String
+  answer    String
+  language  Language @default(RU)
+  courseId  String?
+  branchId  String?
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  updatedById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  course    Course? @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  branch    Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  updatedBy User?   @relation("KnowledgeAuthor", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([language, isActive])
+  @@index([category])
+  @@map("knowledge_base")
+}
+
+model AISettings {
+  id                  String   @id @default("singleton")
+  enabled             Boolean  @default(false)
+  provider            String   @default("openai")
+  baseUrl             String   @default("")
+  model               String   @default("")
+  temperature         Float    @default(0.3)
+  systemPromptRu      String   @default("")
+  systemPromptKk      String   @default("")
+  systemPromptEn      String   @default("")
+  defaultMode         AiMode   @default(SUGGEST)
+  workingHoursStart   String   @default("09:00")
+  workingHoursEnd     String   @default("20:00")
+  handoffKeywords     String[] @default([])
+  maxAutoMessages     Int      @default(20)
+  updatedAt           DateTime @updatedAt
+
+  @@map("ai_settings")
+}
+
+model AutomationRule {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String   @default("")
+  trigger     String   @default("")
+  isEnabled   Boolean  @default(true)
+  config      Json?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@map("automation_rules")
+}
+
+// ---------------------------------------------------------------------------
+// Schedule
+// ---------------------------------------------------------------------------
+
+model Appointment {
+  id         String            @id @default(cuid())
+  clientId   String?
+  childId    String?
+  leadId     String?
+  studentId  String?
+  courseId   String?
+  branchId   String?
+  managerId  String?
+  type       AppointmentType   @default(TRIAL)
+  status     AppointmentStatus @default(SCHEDULED)
+  title      String            @default("")
+  startsAt   DateTime
+  endsAt     DateTime
+  notes      String            @default("")
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  client   Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  child    Child?   @relation(fields: [childId], references: [id], onDelete: SetNull)
+  lead     Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  student  Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  course   Course?  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  branch   Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  manager  User?    @relation("AppointmentManager", fields: [managerId], references: [id], onDelete: SetNull)
+
+  @@index([startsAt])
+  @@index([branchId, startsAt])
+  @@index([status])
+  @@map("appointments")
+}
+
+// ---------------------------------------------------------------------------
+// Audit, notifications, webhooks
+// ---------------------------------------------------------------------------
+
+model Activity {
+  id             String   @id @default(cuid())
+  type           String
+  entity         String
+  entityId       String
+  actorId        String?
+  leadId         String?
+  clientId       String?
+  conversationId String?
+  message        String   @default("")
+  meta           Json?
+  ip             String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  actor        User?        @relation("ActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId, createdAt])
+  @@index([createdAt])
+  @@index([leadId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([conversationId, createdAt])
+  @@map("activities")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String   @default("")
+  entity    String?
+  entityId  String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String
+  externalId  String
+  payload     Json
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([provider, externalId])
+  @@index([createdAt])
+  @@map("webhook_events")
+}

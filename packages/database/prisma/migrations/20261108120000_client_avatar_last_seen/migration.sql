@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "clients" ADD COLUMN IF NOT EXISTS "avatarUrl" TEXT;
+ALTER TABLE "clients" ADD COLUMN IF NOT EXISTS "lastSeenAt" TIMESTAMP(3);

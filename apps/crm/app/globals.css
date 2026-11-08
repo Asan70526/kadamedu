@@ -1,0 +1,191 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-ink-50: #f8fafc;
+  --color-ink-100: #f1f5f9;
+  --color-ink-200: #e2e8f0;
+  --color-ink-300: #cbd5e1;
+  --color-ink-400: #94a3b8;
+  --color-ink-500: #64748b;
+  --color-ink-600: #475569;
+  --color-ink-700: #334155;
+  --color-ink-800: #1e293b;
+  --color-ink-900: #0f172a;
+  --color-ink-950: #020617;
+  --color-card: #ffffff;
+  --color-page: #f4f6fb;
+}
+
+html.dark {
+  color-scheme: dark;
+  --color-page: #07080c;
+  --color-card: #12141a;
+  --color-brand-50: #101827;
+  --color-brand-100: #172033;
+  --color-brand-700: #93c5fd;
+  --color-ink-50: #101218;
+  --color-ink-100: #181b22;
+  --color-ink-200: #2a2f3a;
+  --color-ink-300: #3f4654;
+  --color-ink-400: #8b93a7;
+  --color-ink-500: #aeb6c8;
+  --color-ink-600: #cdd3e0;
+  --color-ink-700: #e2e6ef;
+  --color-ink-800: #f1f3f8;
+  --color-ink-900: #f7f8fc;
+  --color-ink-950: #05060a;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--color-page);
+  color: var(--color-ink-900);
+  font-family: var(--font-sans);
+}
+
+@layer components {
+  .crm-card {
+    border-radius: 1.25rem;
+    border: 1px solid var(--color-ink-200);
+    background: var(--color-card);
+  }
+
+  .crm-input {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--color-ink-200);
+    background: var(--color-card);
+    padding: 0.55rem 0.85rem;
+    font-size: 0.875rem;
+    color: var(--color-ink-900);
+    outline: none;
+  }
+
+  .crm-input:focus {
+    border-color: var(--color-brand-600);
+  }
+
+  .wa-shell {
+    border-radius: 0.75rem;
+    border: 1px solid #d1d7db;
+    background: #fff;
+    box-shadow:
+      0 1px 2px rgb(11 20 26 / 6%),
+      0 12px 40px rgb(11 20 26 / 8%);
+    overflow: hidden;
+  }
+
+  html.dark .wa-shell {
+    border-color: #222d34;
+    background: #111b21;
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 35%),
+      0 18px 48px rgb(0 0 0 / 35%);
+  }
+
+  .wa-panel {
+    background: #fff;
+  }
+
+  html.dark .wa-panel {
+    background: #111b21;
+  }
+
+  .wa-panel-soft {
+    background: #f0f2f5;
+  }
+
+  html.dark .wa-panel-soft {
+    background: #202c33;
+  }
+
+  .wa-row-active {
+    background: #f0f2f5;
+  }
+
+  html.dark .wa-row-active {
+    background: #2a3942;
+  }
+
+  .wa-wallpaper {
+    background-color: #efeae2;
+    background-image:
+      url("data:image/svg+xml,%3Csvg width='120' height='120' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23000000' stroke-opacity='0.045' stroke-width='1.2'%3E%3Cpath d='M20 28c8-10 22-8 26 2M72 18c6 8 4 18-4 22M38 78c10 2 16 12 10 20M90 70c8-6 18-2 20 8'/%3E%3Ccircle cx='28' cy='56' r='3'/%3E%3Ccircle cx='86' cy='42' r='2.5'/%3E%3Cpath d='M54 36h12M58 32v12M14 92l8-4 4 8M102 96c-6 0-8-6-4-10'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: 180px 180px;
+  }
+
+  html.dark .wa-wallpaper {
+    background-color: #0b141a;
+    background-image:
+      url("data:image/svg+xml,%3Csvg width='120' height='120' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.035' stroke-width='1.2'%3E%3Cpath d='M20 28c8-10 22-8 26 2M72 18c6 8 4 18-4 22M38 78c10 2 16 12 10 20M90 70c8-6 18-2 20 8'/%3E%3Ccircle cx='28' cy='56' r='3'/%3E%3Ccircle cx='86' cy='42' r='2.5'/%3E%3Cpath d='M54 36h12M58 32v12M14 92l8-4 4 8M102 96c-6 0-8-6-4-10'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  .wa-composer {
+    border-top: 1px solid #d1d7db;
+    background: #f0f2f5;
+  }
+
+  html.dark .wa-composer {
+    border-top-color: #222d34;
+    background: #202c33;
+  }
+
+  .wa-bubble-in {
+    background: #fff;
+    color: #111b21;
+  }
+
+  html.dark .wa-bubble-in {
+    background: #202c33;
+    color: #e9edef;
+  }
+
+  .wa-bubble-out {
+    background: #d9fdd3;
+    color: #111b21;
+  }
+
+  html.dark .wa-bubble-out {
+    background: #005c4b;
+    color: #e9edef;
+  }
+
+  .wa-chip {
+    border-radius: 999px;
+    background: #fff;
+    color: #54656f;
+  }
+
+  html.dark .wa-chip {
+    background: #202c33;
+    color: #aebac1;
+  }
+
+  .wa-chip-active {
+    background: #00a884;
+    color: #fff;
+  }
+
+  .wa-accent {
+    color: #00a884;
+  }
+
+  .wa-btn-primary {
+    background: #00a884;
+    color: #fff;
+  }
+
+  .wa-btn-primary:hover {
+    background: #029978;
+  }
+}
