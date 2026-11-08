@@ -40,6 +40,12 @@ out/
 .next/
 .turbo/
 *.tsbuildinfo
+.open-next/
+.wrangler/
+
+# --- Cloudflare / OpenNext local secrets --------------------------------------
+.dev.vars
+**/.dev.vars
 
 # --- local databases / dumps --------------------------------------------------
 *.db
