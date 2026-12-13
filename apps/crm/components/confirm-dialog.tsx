@@ -41,7 +41,7 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-desc"
-        className="relative w-full max-w-sm overflow-hidden rounded-2xl border border-ink-200 bg-card shadow-[0_24px_60px_-12px_rgba(15,23,42,0.45)]"
+        className="relative w-full max-w-sm overflow-hidden rounded-xl border border-ink-200 bg-card shadow-[0_24px_60px_-12px_rgba(15,23,42,0.45)]"
       >
         <div className="border-b border-ink-100 bg-gradient-to-b from-ink-50 to-card px-5 py-4">
           <p id="confirm-dialog-title" className="text-base font-bold text-ink-900">

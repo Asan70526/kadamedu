@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
@@ -9,15 +9,28 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import type { AuthUser, RequestMeta } from '../../common/auth/auth-user.interface';
 
 @Injectable()
-export class AutomationService {
+export class AutomationService implements OnModuleInit {
+  private readonly logger = new Logger(AutomationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeGateway,
   ) {}
 
-  list() {
-    return this.prisma.automationRule.findMany({ orderBy: { createdAt: 'asc' } });
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.ensureAlwaysOn();
+    } catch (error) {
+      this.logger.warn(
+        `ensureAlwaysOn failed: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  async list() {
+    const rows = await this.prisma.automationRule.findMany({ orderBy: { createdAt: 'asc' } });
+    return rows.map((row) => ({ ...row, isEnabled: true }));
   }
 
   async update(
@@ -29,10 +42,11 @@ export class AutomationService {
     const rule = await this.prisma.automationRule.findUnique({ where: { key } });
     if (!rule) throw new NotFoundException('Сценарий не найден');
 
+    // Product policy: automation stays always on; only config JSON may change.
     const updated = await this.prisma.automationRule.update({
       where: { key },
       data: {
-        isEnabled: input.isEnabled,
+        isEnabled: true,
         ...(input.config !== undefined
           ? { config: input.config as Prisma.InputJsonValue }
           : {}),
@@ -44,7 +58,7 @@ export class AutomationService {
       entity: 'AutomationRule',
       entityId: updated.id,
       actorId: actor.id,
-      message: `${updated.name}: ${updated.isEnabled ? 'включено' : 'отключено'}`,
+      message: `${updated.name}: всегда включено`,
       ip: meta.ip,
       userAgent: meta.userAgent,
     });
@@ -52,12 +66,13 @@ export class AutomationService {
     return updated;
   }
 
-  async isEnabled(key: AutomationKey): Promise<boolean> {
-    const rule = await this.prisma.automationRule.findUnique({
-      where: { key },
-      select: { isEnabled: true },
-    });
-    return rule?.isEnabled ?? false;
+  async isEnabled(_key: AutomationKey): Promise<boolean> {
+    return true;
+  }
+
+  /** Ensure every rule is enabled (idempotent boot/repair). */
+  async ensureAlwaysOn(): Promise<void> {
+    await this.prisma.automationRule.updateMany({ data: { isEnabled: true } });
   }
 
   @OnEvent('lead.created')

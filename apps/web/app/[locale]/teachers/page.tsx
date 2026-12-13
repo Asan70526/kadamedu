@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
+import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowRight, ShieldCheck, UserRound } from 'lucide-react';
 import { EmptyState } from '@/components/empty-state';
 import { PageHero } from '@/components/page-hero';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
@@ -17,10 +18,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.teachers.title,
     description: dict.meta.teachers.description,
-    alternates: {
-      canonical: `/${locale}/teachers`,
-      languages: localeAlternates('/teachers'),
-    },
+    alternates: pageAlternates(locale, '/teachers'),
   };
 }
 
@@ -48,11 +46,12 @@ export default async function TeachersPage({ params }: { params: Promise<{ local
               >
                 <div className="relative aspect-[4/3] bg-gradient-to-br from-brand-50 to-ink-100">
                   {teacher.photo ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <Image
                       src={teacher.photo}
                       alt={teacher.name}
-                      className="h-full w-full object-cover"
+                      fill
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                      className="object-cover"
                       loading="lazy"
                     />
                   ) : (
@@ -101,7 +100,7 @@ export default async function TeachersPage({ params }: { params: Promise<{ local
               title={dict.teachers.emptyTitle}
               text={dict.teachers.emptyText}
               actionHref={`/${locale}/contacts#lead`}
-              actionLabel={dict.common.contactUs}
+              actionLabel={dict.common.bookTrial}
             />
             <div className="flex items-start gap-4 rounded-3xl border border-brand-100 bg-brand-50/60 p-6">
               <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-brand-700" aria-hidden />

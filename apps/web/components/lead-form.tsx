@@ -4,14 +4,16 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, Loader2, Lock, Send } from 'lucide-react';
 import type { Dictionary, Locale } from '@/lib/i18n';
+import { tuitionNote } from '@/lib/tuition';
 
 const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1'
+  process.env.NEXT_PUBLIC_API_URL || 'https://api.kadamedu.site/api/v1'
 ).replace(/\/+$/, '');
 
 interface Option {
   id: string;
   title: string;
+  slug?: string;
 }
 
 interface LeadFormProps {
@@ -375,6 +377,11 @@ export function LeadForm({
             {errors.courseId ? (
               <p id={`${fieldId('courseId')}-error`} className="mt-1 text-xs font-semibold text-red-600">
                 {errors.courseId}
+              </p>
+            ) : null}
+            {values.courseId ? (
+              <p className="mt-2 text-xs leading-relaxed text-ink-500">
+                {tuitionNote(locale, courses.find((course) => course.id === values.courseId)?.slug)}
               </p>
             ) : null}
           </div>

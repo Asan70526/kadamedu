@@ -36,7 +36,10 @@ const LEGACY_SCOPES = [
   'instagram_basic',
   'instagram_manage_messages',
   'pages_show_list',
+  'pages_read_engagement',
   'pages_messaging',
+  // Business Manager Page roles omit instagram_business_account without one of these.
+  'ads_read',
   'business_management',
 ] as const;
 

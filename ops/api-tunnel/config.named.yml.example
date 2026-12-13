@@ -1,0 +1,10 @@
+# Rename to config.yml after: cloudflared tunnel login + tunnel create kadamedu-api
+# Replace TUNNEL_UUID and credentials file path.
+
+tunnel: TUNNEL_UUID
+credentials-file: C:\Users\REPLACE\.cloudflared\TUNNEL_UUID.json
+
+ingress:
+  - hostname: api.YOUR_DOMAIN
+    service: http://127.0.0.1:4000
+  - service: http_status:404

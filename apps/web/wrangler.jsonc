@@ -14,6 +14,11 @@
       "service": "kadamedu-web"
     }
   ],
+  "vars": {
+    "API_INTERNAL_URL": "https://api.kadamedu.site/api/v1",
+    "NEXT_PUBLIC_API_URL": "https://api.kadamedu.site/api/v1",
+    "NEXT_PUBLIC_SITE_URL": "https://kadamedu.site"
+  },
   "observability": {
     "enabled": true
   }

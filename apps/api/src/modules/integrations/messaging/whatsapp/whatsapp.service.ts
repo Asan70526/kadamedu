@@ -409,8 +409,24 @@ export class WhatsAppService implements OnModuleDestroy {
           return;
         }
 
-        // During QR pairing do not thrash reconnect — wait for user «Переподключить»
-        // unless WhatsApp itself asks for restartRequired after a successful handshake step.
+        // QR expired / refs exhausted — mint a fresh QR automatically.
+        const qrExpired =
+          code === 408 ||
+          /QR refs attempts ended/i.test(boom?.message ?? '') ||
+          code === DisconnectReason.timedOut;
+
+        if (qrExpired) {
+          await this.setChannelStatus(channelId, ChannelStatus.CONNECTING, 'qr_refresh');
+          await this.emitStatus();
+          setTimeout(() => {
+            void this.startSocket(channelId, { forceNewQr: true }).catch((error) => {
+              this.logger.warn(`WhatsApp QR refresh failed: ${String(error)}`);
+            });
+          }, 1500);
+          return;
+        }
+
+        // During pairing keep session; auto-reconnect on restartRequired / transient drops.
         if (!opts.forceNewQr || restartRequired) {
           await this.setChannelStatus(channelId, ChannelStatus.CONNECTING, 'reconnecting');
           await this.emitStatus();

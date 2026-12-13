@@ -1,0 +1,8 @@
+.dev.vars
+wrangler.local.jsonc
+.tmp-*.json
+.wrangler/
+dist/
+node_modules/
+*.log
+.cloudflare/

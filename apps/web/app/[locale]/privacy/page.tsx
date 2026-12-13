@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { PageHero } from '@/components/page-hero';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 
 export async function generateMetadata({
   params,
@@ -15,10 +15,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.privacy.title,
     description: dict.meta.privacy.description,
-    alternates: {
-      canonical: `/${locale}/privacy`,
-      languages: localeAlternates('/privacy'),
-    },
+    alternates: pageAlternates(locale, '/privacy'),
   };
 }
 
@@ -55,7 +52,7 @@ export default async function PrivacyPage({ params }: { params: Promise<{ locale
               className="group mt-4 inline-flex items-center gap-2 text-sm font-bold text-brand-700"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden />
-              {dict.common.contactUs}
+              {dict.common.bookTrial}
             </Link>
           </div>
         </div>

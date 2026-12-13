@@ -19,6 +19,7 @@ export const LEAD_STATUSES = [
   'TRIAL_BOOKED',
   'TRIAL_COMPLETED',
   'AWAITING_PAYMENT',
+  'AWAITING_VOUCHER',
   'ENROLLED',
   'REJECTED',
 ] as const;
@@ -65,25 +66,79 @@ export const LEAD_STATUS_META: Record<LeadStatus, LeadStatusMeta> = {
   AWAITING_PAYMENT: {
     label: 'Ожидает оплаты',
     shortLabel: 'Оплата',
-    description: 'Клиент готов записаться, ожидается оплата',
+    description: 'Клиент выбрал платное обучение, ожидается оплата',
     color: '#f59e0b',
   },
+  AWAITING_VOUCHER: {
+    label: 'Оформление ваучера',
+    shortLabel: 'Ваучер',
+    description: 'Клиент оформляет государственный ваучер OQU',
+    color: '#d946ef',
+  },
   ENROLLED: {
-    label: 'Успешная запись',
-    shortLabel: 'Записан',
-    description: 'Клиент оплатил и зачислен',
+    label: 'Выиграно',
+    shortLabel: 'Выиграно',
+    description: 'Ребёнок зачислен (оплата или ваучер подтверждены)',
     color: '#10b981',
   },
   REJECTED: {
-    label: 'Отказ',
-    shortLabel: 'Отказ',
-    description: 'Клиент отказался от обучения',
+    label: 'Проиграно',
+    shortLabel: 'Проиграно',
+    description: 'Отказ родителя или нет ответа 72 часа',
     color: '#94a3b8',
   },
 };
 
+/** Primary Kanban columns for AI sales funnel. */
+export const KANBAN_VISIBLE_STATUSES: LeadStatus[] = [
+  'NEW',
+  'CONSULTATION',
+  'AWAITING_PAYMENT',
+  'AWAITING_VOUCHER',
+  'ENROLLED',
+  'REJECTED',
+];
+
 /** Statuses that close the funnel. */
 export const CLOSED_LEAD_STATUSES: LeadStatus[] = ['ENROLLED', 'REJECTED'];
+
+export const LEAD_PAYMENT_PATHS = ['UNKNOWN', 'PAID', 'VOUCHER'] as const;
+export type LeadPaymentPath = (typeof LEAD_PAYMENT_PATHS)[number];
+
+export const LEAD_PAYMENT_PATH_LABELS: Record<LeadPaymentPath, string> = {
+  UNKNOWN: 'Не выбран',
+  PAID: 'Платное',
+  VOUCHER: 'Ваучер',
+};
+
+export const LEAD_LOST_REASON_CODES = [
+  'EXPLICIT_REFUSAL',
+  'NO_RESPONSE_72H',
+  'OTHER',
+] as const;
+export type LeadLostReasonCode = (typeof LEAD_LOST_REASON_CODES)[number];
+
+export const LEAD_LOST_REASON_LABELS: Record<LeadLostReasonCode, string> = {
+  EXPLICIT_REFUSAL: 'Явный отказ',
+  NO_RESPONSE_72H: 'Нет ответа 72 часа',
+  OTHER: 'Другое',
+};
+
+export const LEAD_WON_REASON_CODES = ['PAID_ENROLLMENT', 'VOUCHER_ENROLLMENT'] as const;
+export type LeadWonReasonCode = (typeof LEAD_WON_REASON_CODES)[number];
+
+/** AI-allowed automatic status transitions (server whitelist). */
+export const AI_ALLOWED_STATUS_TRANSITIONS: Record<LeadStatus, LeadStatus[]> = {
+  NEW: ['CONSULTATION', 'AWAITING_PAYMENT', 'AWAITING_VOUCHER', 'REJECTED'],
+  FIRST_CONTACT: ['CONSULTATION', 'AWAITING_PAYMENT', 'AWAITING_VOUCHER', 'REJECTED'],
+  CONSULTATION: ['AWAITING_PAYMENT', 'AWAITING_VOUCHER', 'REJECTED', 'FIRST_CONTACT'],
+  TRIAL_BOOKED: ['TRIAL_COMPLETED', 'CONSULTATION', 'AWAITING_PAYMENT', 'AWAITING_VOUCHER', 'REJECTED'],
+  TRIAL_COMPLETED: ['AWAITING_PAYMENT', 'AWAITING_VOUCHER', 'CONSULTATION', 'REJECTED'],
+  AWAITING_PAYMENT: ['CONSULTATION', 'AWAITING_VOUCHER', 'REJECTED'],
+  AWAITING_VOUCHER: ['CONSULTATION', 'AWAITING_PAYMENT', 'REJECTED'],
+  ENROLLED: [],
+  REJECTED: ['CONSULTATION'],
+};
 
 export const LEAD_SOURCES = [
   'SITE',

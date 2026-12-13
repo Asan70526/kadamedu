@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, Check, ShieldCheck, Sparkles } from 'lucide-react';
 import { PageHero } from '@/components/page-hero';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 
 export async function generateMetadata({
   params,
@@ -15,7 +15,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.about.title,
     description: dict.meta.about.description,
-    alternates: { canonical: `/${locale}/about`, languages: localeAlternates('/about') },
+    alternates: pageAlternates(locale, '/about'),
   };
 }
 

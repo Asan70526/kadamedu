@@ -34,8 +34,21 @@ enum LeadStatus {
   TRIAL_BOOKED
   TRIAL_COMPLETED
   AWAITING_PAYMENT
+  AWAITING_VOUCHER
   ENROLLED
   REJECTED
+}
+
+enum LeadPaymentPath {
+  UNKNOWN
+  PAID
+  VOUCHER
+}
+
+enum LeadLostReasonCode {
+  EXPLICIT_REFUSAL
+  NO_RESPONSE_72H
+  OTHER
 }
 
 enum LeadSource {
@@ -282,18 +295,24 @@ model Faq {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  passwordHash String
-  name         String
-  phone        String?
-  role         Role      @default(MANAGER)
-  branchId     String?
-  avatarUrl    String?
-  isActive     Boolean   @default(true)
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  name            String
+  phone           String?
+  role            Role      @default(MANAGER)
+  branchId        String?
+  avatarUrl       String?
+  isActive        Boolean   @default(true)
+  /// Supabase Auth user UUID (auth.users.id). Null until linked. Unique when set.
+  supabaseAuthId  String?   @unique @map("supabase_auth_id") @db.Uuid
+  /// Telegram chat with @kadamedukrgbot for staff alerts (linked from the CRM profile).
+  telegramChatId        String?   @unique
+  telegramLinkCode      String?   @unique
+  telegramLinkExpiresAt DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   branch               Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
   refreshTokens        RefreshToken[]
@@ -407,7 +426,14 @@ model Lead {
   source         LeadSource @default(SITE)
   status         LeadStatus @default(NEW)
   kanbanPosition Float      @default(0)
+  paymentPath    LeadPaymentPath @default(UNKNOWN)
   lostReason     String?
+  lostReasonCode LeadLostReasonCode?
+  lastParentMessageAt DateTime?
+  followUpSentAt DateTime?
+  handoffAt      DateTime?
+  doNotContact   Boolean    @default(false)
+  wonReasonCode  String?
   nextActionAt   DateTime?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
@@ -518,6 +544,13 @@ model Conversation {
   lastMessageAt  DateTime           @default(now())
   lastInboundAt  DateTime?
   closedAt       DateTime?
+  /// Set when the chat moved to the «Менеджер» tab (AI handoff or manual).
+  handoffAt         DateTime?
+  handoffReason     String?
+  /// Short CRM-only summary written by the AI at handoff.
+  handoffSummary    String?
+  managerRemindedAt DateTime?
+  adminNotifiedAt   DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
 
@@ -531,8 +564,11 @@ model Conversation {
 
   @@unique([channelId, externalChatId])
   @@index([lastMessageAt])
+  @@index([status, lastMessageAt])
   @@index([assignedUserId, status])
   @@index([clientId])
+  @@index([leadId])
+  @@index([aiEnabled, lastMessageAt])
   @@map("conversations")
 }
 
@@ -619,18 +655,59 @@ model AISettings {
   provider            String   @default("openai")
   baseUrl             String   @default("")
   model               String   @default("")
+  /** AES payload from SessionsService/ENCRYPTION_KEY — never returned to clients. */
+  apiKeyEncrypted     String   @default("")
   temperature         Float    @default(0.3)
   systemPromptRu      String   @default("")
   systemPromptKk      String   @default("")
   systemPromptEn      String   @default("")
-  defaultMode         AiMode   @default(SUGGEST)
+  defaultMode         AiMode   @default(AUTO)
   workingHoursStart   String   @default("09:00")
   workingHoursEnd     String   @default("20:00")
   handoffKeywords     String[] @default([])
-  maxAutoMessages     Int      @default(20)
+  maxAutoMessages     Int      @default(40)
+  /** Soft daily cap of OpenAI chat/completions calls (Asia/Almaty day). */
+  dailyRequestCap     Int      @default(800)
+  dailyRequestCount   Int      @default(0)
+  dailyRequestDate    String   @default("")
+  /// Chats waiting for a manager: remind after N minutes, alert admins after M, overdue after H hours.
+  handoffReminderMinutes   Int @default(10)
+  handoffEscalationMinutes Int @default(30)
+  handoffOverdueHours      Int @default(24)
   updatedAt           DateTime @updatedAt
 
   @@map("ai_settings")
+}
+
+/** Idempotency: one AI processing attempt per inbound message. */
+model AiInboundReceipt {
+  id               String   @id @default(cuid())
+  sourceMessageId  String   @unique
+  conversationId   String
+  status           String   @default("PROCESSING")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([conversationId])
+  @@map("ai_inbound_receipts")
+}
+
+/** Retry queue when OpenAI is temporarily unavailable. */
+model AiOutbox {
+  id               String    @id @default(cuid())
+  conversationId   String
+  sourceMessageId  String    @unique
+  language         String    @default("RU")
+  attempts         Int       @default(0)
+  maxAttempts      Int       @default(3)
+  nextAttemptAt    DateTime  @default(now())
+  lastError        String?
+  status           String    @default("PENDING")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@map("ai_outbox")
 }
 
 model AutomationRule {
@@ -744,4 +821,122 @@ model WebhookEvent {
   @@unique([provider, externalId])
   @@index([createdAt])
   @@map("webhook_events")
+}
+
+// ---------------------------------------------------------------------------
+// OQU Qosymsha (agreed CSV/Excel import — no portal password scraping)
+// ---------------------------------------------------------------------------
+
+model OquOrganization {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  address   String   @default("")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  syncRuns   OquSyncRun[]
+  students   OquStudent[]
+  groups     OquGroup[]
+  payments   OquPayment[]
+  attendance OquAttendance[]
+
+  @@map("oqu_organizations")
+}
+
+model OquSyncRun {
+  id             String   @id @default(cuid())
+  organizationId String
+  source         String   @default("csv")
+  fileName       String   @default("")
+  status         String   @default("SUCCESS")
+  rowsTotal      Int      @default(0)
+  rowsImported   Int      @default(0)
+  errorMessage   String   @default("")
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  organization OquOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("oqu_sync_runs")
+}
+
+model OquStudent {
+  id             String    @id @default(cuid())
+  organizationId String
+  externalId     String
+  fullName       String
+  age            Int?
+  groupName      String    @default("")
+  status         String    @default("ACTIVE")
+  enrolledAt     DateTime?
+  raw            Json?
+  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime  @default(now())
+
+  organization OquOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, status])
+  @@map("oqu_students")
+}
+
+model OquGroup {
+  id             String   @id @default(cuid())
+  organizationId String
+  externalId     String
+  name           String
+  teacherName    String   @default("")
+  direction      String   @default("")
+  capacity       Int?
+  enrolledCount  Int?
+  raw            Json?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+
+  organization OquOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId])
+  @@map("oqu_groups")
+}
+
+model OquPayment {
+  id             String   @id @default(cuid())
+  organizationId String
+  externalId     String
+  studentName    String   @default("")
+  amount         Decimal  @db.Decimal(12, 2)
+  kind           String   @default("PAYMENT")
+  paidAt         DateTime?
+  raw            Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization OquOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, paidAt])
+  @@map("oqu_payments")
+}
+
+model OquAttendance {
+  id             String   @id @default(cuid())
+  organizationId String
+  externalId     String
+  groupName      String   @default("")
+  presentCount   Int      @default(0)
+  absentCount    Int      @default(0)
+  day            DateTime
+  raw            Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization OquOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, day])
+  @@map("oqu_attendance")
 }

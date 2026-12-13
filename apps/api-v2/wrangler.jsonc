@@ -1,0 +1,84 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kadamedu-api-v2",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    {
+      "pattern": "api.kadamedu.site/*",
+      "zone_name": "kadamedu.site"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "CORS_ORIGINS": "http://localhost:3000,http://localhost:3001,https://kadamedu.site,https://www.kadamedu.site,https://crm.kadamedu.site",
+    "API_V2_PUBLIC_URL": "https://api.kadamedu.site",
+    "WEB_PUBLIC_URL": "https://kadamedu.site",
+    "CRM_PUBLIC_URL": "https://crm.kadamedu.site",
+    "SUPABASE_URL": "https://eiuysotrdmouhqlnpbby.supabase.co",
+    "SUPABASE_JWKS_URL": "https://eiuysotrdmouhqlnpbby.supabase.co/auth/v1/.well-known/jwks.json",
+    "SUPABASE_JWT_AUD": "authenticated",
+    "MAX_UPLOAD_MB": "15",
+    "META_GRAPH_API_VERSION": "v21.0"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "580323ca373b4161915c732ae0a38c5e"
+    }
+  ],
+  // Every minute: reminders for chats waiting for a manager (see modules/handoff).
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "queues": {
+    "producers": [
+      {
+        "binding": "MESSAGE_SEND_QUEUE",
+        "queue": "kadamedu-api-v2-message-send"
+      },
+      {
+        "binding": "MESSAGE_WEBHOOK_QUEUE",
+        "queue": "kadamedu-api-v2-message-webhooks"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "kadamedu-api-v2-message-send",
+        "max_batch_size": 10,
+        // Deliver at once: the default 5 s wait to fill a batch delays every chat message.
+        "max_batch_timeout": 0,
+        "max_retries": 5,
+        "dead_letter_queue": "kadamedu-api-v2-message-send-dlq"
+      },
+      {
+        "queue": "kadamedu-api-v2-message-webhooks",
+        "max_batch_size": 10,
+        // Deliver at once: the default 5 s wait to fill a batch delays every chat message.
+        "max_batch_timeout": 0,
+        "max_retries": 5,
+        "dead_letter_queue": "kadamedu-api-v2-message-webhooks-dlq"
+      }
+    ]
+  },
+  // Attach a provisioned bucket as UPLOADS_BUCKET before enabling uploads.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REALTIME",
+        "class_name": "RealtimeDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-realtime",
+      "new_sqlite_classes": ["RealtimeDurableObject"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

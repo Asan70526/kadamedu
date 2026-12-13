@@ -1,0 +1,40 @@
+# Always-on Nest API for KADAMEDU (VPS / Docker host).
+# Usage:
+#   cp .env .env.api.local   # set DATABASE_URL, JWT_*, ENCRYPTION_KEY, META_*, AI_API_KEY, AI_MODEL=gpt-6-luna
+#   docker compose -f docker-compose.api.yml up -d --build
+#
+# Put a reverse proxy (Caddy/Nginx/Cloudflare Tunnel named) in front on :443
+# and set API_PUBLIC_URL / META_REDIRECT_URI / CRM API_INTERNAL_URL to that HTTPS origin.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      API_PORT: "4000"
+      AI_ENABLED: "true"
+      AI_MODEL: gpt-6-luna
+      AI_BASE_URL: https://api.openai.com/v1
+      AI_DAILY_REQUEST_CAP: "800"
+      MESSAGING_SESSIONS_DIR: /data/messaging
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - kadamedu_messaging:/data/messaging
+      - kadamedu_uploads:/data/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  kadamedu_messaging:
+  kadamedu_uploads:

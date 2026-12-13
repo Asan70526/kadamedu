@@ -1,0 +1,2 @@
+ALTER TABLE "ai_settings"
+  ADD COLUMN IF NOT EXISTS "apiKeyEncrypted" TEXT NOT NULL DEFAULT '';

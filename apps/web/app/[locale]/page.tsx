@@ -9,14 +9,16 @@ import {
   MessagesSquare,
   Sparkles,
 } from 'lucide-react';
-import { BrandLogo } from '@/components/brand-logo';
+import { BranchOpenStatus } from '@/components/branch-open-status';
 import { CourseCard } from '@/components/course-card';
+import { DirectionQuiz } from '@/components/direction-quiz';
 import { FaqAccordion } from '@/components/faq-accordion';
 import { LeadForm } from '@/components/lead-form';
 import { ProgramCard } from '@/components/program-card';
 import { SectionHeading } from '@/components/section-heading';
-import { localizeBranchName, localizeCourse, localizeFaq } from '@/lib/content-i18n';
-import { LOCALE_LABELS, getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { SocialLinks } from '@/components/social-links';
+import { formatBranchAddress, localizeBranch, localizeCourse, localizeFaq } from '@/lib/content-i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
@@ -30,10 +32,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.home.title,
     description: dict.meta.home.description,
-    alternates: {
-      canonical: `/${locale}`,
-      languages: localeAlternates(),
-    },
+    alternates: pageAlternates(locale),
   };
 }
 
@@ -45,22 +44,16 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   const courses = content.courses.map((course) => localizeCourse(course, locale));
   const faq = content.faq.map((item) => localizeFaq(item, locale)).slice(0, 4);
-  const formCourses = courses.map((course) => ({ id: course.id, title: course.title }));
-  const formBranches = content.branches.map((branch) => ({
-    id: branch.id,
-    title: localizeBranchName(branch.name, locale),
-  }));
+  const formCourses = courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug }));
+  const formBranches = content.branches.map((branch) => {
+    const localized = localizeBranch(branch, locale);
+    return { id: branch.id, title: localized.name };
+  });
 
   const programs = courses.flatMap((course) =>
     course.programs.map((program) => ({ program, course })),
   );
   const previewPrograms = programs.slice(0, 3);
-
-  const ages = content.courses
-    .flatMap((course) => [course.ageFrom, course.ageTo])
-    .filter((value): value is number => typeof value === 'number');
-  const ageMin = ages.length > 0 ? Math.min(...ages) : null;
-  const ageMax = ages.length > 0 ? Math.max(...ages) : null;
 
   const values = [
     { icon: Compass, ...dict.home.values[0] },
@@ -87,11 +80,22 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
               {dict.home.badge}
             </span>
-            <h1 className="mt-6 text-[2.65rem] font-extrabold leading-[1.04] tracking-[-0.035em] text-ink-900 sm:text-6xl">
-              {dict.home.title.split(',')[0]},
-              <span className="text-gradient block">
-                {dict.home.title.split(',').slice(1).join(',').trim()}
-              </span>
+            <h1 className="mt-6 text-[2.65rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-ink-900 sm:text-6xl">
+              {dict.home.title.includes(',') ? (
+                <>
+                  {dict.home.title.split(',')[0]},
+                  <span className="text-gradient block">
+                    {dict.home.title.split(',').slice(1).join(',').trim()}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {dict.home.title.split(' ').slice(0, 3).join(' ')}{' '}
+                  <span className="text-gradient block">
+                    {dict.home.title.split(' ').slice(3).join(' ')}
+                  </span>
+                </>
+              )}
             </h1>
             <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-500 sm:text-lg">
               {dict.home.subtitle}
@@ -106,7 +110,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />
               </Link>
               <Link
-                href={`/${locale}/directions`}
+                href={`/${locale}/programs`}
                 className="inline-flex items-center justify-center gap-2 rounded-full border border-ink-200 bg-card px-6 py-3.5 text-sm font-bold text-ink-800 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-ink-300 dark:hover:border-brand-400"
               >
                 {dict.home.secondaryCta}
@@ -122,86 +126,13 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           <div className="relative animate-rise-delayed">
             <div className="hero-glow absolute -inset-6 rounded-[3rem] opacity-80 blur-2xl" aria-hidden />
             <div className="relative overflow-hidden rounded-[2rem] border border-ink-200 bg-card/95 p-6 shadow-lift backdrop-blur sm:p-8 dark:border-ink-200/80">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <BrandLogo size={36} className="rounded-lg" />
-                  <span className="text-sm font-extrabold tracking-tight text-ink-900">
-                    {content.settings.orgName}
-                  </span>
-                </div>
-                <span className="rounded-full border border-ink-200 bg-card px-3 py-1 text-[0.65rem] font-bold tracking-wide text-ink-500">
-                  {LOCALE_LABELS.ru} · {LOCALE_LABELS.kk} · {LOCALE_LABELS.en}
-                </span>
-              </div>
-
-              <div className="mt-7 rounded-2xl border border-brand-100 bg-gradient-to-br from-brand-50 to-card p-5">
-                <p className="text-[0.68rem] font-bold uppercase tracking-[0.14em] text-brand-700">
-                  {dict.home.badge}
-                </p>
-                <h2 className="mt-2 text-xl font-extrabold text-ink-900">{dict.home.leadTitle}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-ink-500">{dict.home.leadSubtitle}</p>
-              </div>
-
-              <dl className="mt-5 grid grid-cols-3 gap-2.5">
-                <div className="rounded-xl border border-ink-100 bg-card px-3 py-3">
-                  <dt className="text-[0.65rem] font-bold uppercase tracking-wide text-ink-400">
-                    {dict.nav.directions}
-                  </dt>
-                  <dd className="mt-1 text-xl font-extrabold text-ink-900">{courses.length || '—'}</dd>
-                </div>
-                <div className="rounded-xl border border-ink-100 bg-card px-3 py-3">
-                  <dt className="text-[0.65rem] font-bold uppercase tracking-wide text-ink-400">
-                    {dict.nav.branches}
-                  </dt>
-                  <dd className="mt-1 text-xl font-extrabold text-ink-900">
-                    {content.branches.length || '—'}
-                  </dd>
-                </div>
-                <div className="rounded-xl border border-ink-100 bg-card px-3 py-3">
-                  <dt className="text-[0.65rem] font-bold uppercase tracking-wide text-ink-400">
-                    {dict.common.age}
-                  </dt>
-                  <dd className="mt-1 text-sm font-extrabold leading-6 text-ink-900">
-                    {ageMin && ageMax ? `${ageMin}–${ageMax} ${dict.common.years}` : '—'}
-                  </dd>
-                </div>
-              </dl>
-
-              {courses.length > 0 ? (
-                <div className="mt-5 flex flex-wrap gap-2">
-                  {courses.slice(0, 4).map((course) => (
-                    <span
-                      key={course.id}
-                      className="rounded-full border border-ink-200 bg-card px-3 py-1.5 text-[0.7rem] font-semibold text-ink-600"
-                    >
-                      {course.title}
-                    </span>
-                  ))}
-                  {courses.length > 4 ? (
-                    <span className="rounded-full bg-brand-50 px-3 py-1.5 text-[0.7rem] font-bold text-brand-700">
-                      +{courses.length - 4}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <Link
-                href="#lead"
-                className="mt-6 flex items-center justify-between rounded-xl bg-brand-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-700"
-              >
-                {dict.common.bookTrial}
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </Link>
-            </div>
-
-            <div className="animate-float absolute -bottom-5 -left-3 hidden items-center gap-2 rounded-2xl border border-ink-200 bg-card px-4 py-3 shadow-soft sm:flex">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
-                <Check className="h-4 w-4" aria-hidden />
-              </span>
-              <div className="text-xs">
-                <p className="font-extrabold text-ink-900">{dict.form.successTitle}</p>
-                <p className="text-ink-400">{dict.form.privacyNote}</p>
-              </div>
+              <DirectionQuiz
+                locale={locale}
+                dict={dict}
+                courses={courses}
+                variant="hero"
+                orgName={content.settings.orgName}
+              />
             </div>
           </div>
         </div>
@@ -243,6 +174,186 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
             {dict.directions.emptyText}
           </div>
         )}
+      </section>
+
+      <section className="container-page py-14 sm:py-20">
+        <div className="overflow-hidden rounded-[2.5rem] border border-brand-200/80 bg-gradient-to-br from-brand-50/70 via-card to-sky-50/50 p-7 shadow-soft sm:p-10 lg:p-14 dark:border-ink-200 dark:from-ink-100/40 dark:via-card dark:to-ink-100/20">
+          <div className="grid gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:items-center">
+            <div>
+              <span className="eyebrow">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                {locale === 'kk'
+                  ? 'Мемлекеттік ваучер · oqu-qosymsha.edu.kz'
+                  : locale === 'en'
+                    ? 'State Voucher · oqu-qosymsha.edu.kz'
+                    : 'Государственный ваучер · oqu-qosymsha.edu.kz'}
+              </span>
+              <h2 className="mt-5 text-3xl font-extrabold leading-tight text-ink-900 sm:text-4xl">
+                {locale === 'kk'
+                  ? 'OQU ваучерімен ағылшын тілі мен бағдарламалау — тегін (0 ₸)'
+                  : locale === 'en'
+                    ? 'Free English & Coding with the OQU State Voucher (0 ₸)'
+                    : 'Бесплатное обучение по ваучеру OQU (0 ₸/мес)'}
+              </h2>
+              <p className="mt-4 text-base leading-relaxed text-ink-600">
+                {locale === 'kk'
+                  ? 'Қарағанды қаласының ата-аналары oqu-qosymsha.edu.kz порталы арқылы ЖК КАДАМ (KADAMEDU) орталығына мемлекеттік ваучер рәсімдей алады. AI-көмекшіміз әр қадамды түсіндіреді.'
+                  : locale === 'en'
+                    ? 'Parents in Karaganda can apply for a state voucher at oqu-qosymsha.edu.kz for IP KADAM (KADAMEDU). Our AI assistant will guide you through every step.'
+                    : 'Родители в Караганде могут оформить государственный ваучер на портале oqu-qosymsha.edu.kz в наш центр ИП КАДАМ (KADAMEDU). Наш онлайн-помощник поможет пройти все шаги.'}
+              </p>
+
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                {[
+                  {
+                    n: '01',
+                    title:
+                      locale === 'kk'
+                        ? 'ЭЦҚ және портал'
+                        : locale === 'en'
+                          ? 'Digital ID & Portal'
+                          : 'ЭЦП и портал OQU',
+                    text:
+                      locale === 'kk'
+                        ? 'oqu-qosymsha.edu.kz сайтына кіріп, Қарағанды қаласын таңдаңыз.'
+                        : locale === 'en'
+                          ? 'Sign in at oqu-qosymsha.edu.kz and select Karaganda.'
+                          : 'Войдите на oqu-qosymsha.edu.kz (г. Караганда) с ЭЦП родителя.',
+                  },
+                  {
+                    n: '02',
+                    title:
+                      locale === 'kk'
+                        ? 'ЖК КАДАМ таңдау'
+                        : locale === 'en'
+                          ? 'Select IP KADAM'
+                          : 'Выберите ИП КАДАМ',
+                    text:
+                      locale === 'kk'
+                        ? 'Филиал: Степной-4, 20 немесе Карбышев к-сі, 15.'
+                        : locale === 'en'
+                          ? 'Branch: Stepnoy-4, 20 or Karbysheva, 15.'
+                          : 'Укажите наш филиал: мкр. Степной-4, 20 или ул. Карбышева, 15.',
+                  },
+                  {
+                    n: '03',
+                    title:
+                      locale === 'kk'
+                        ? 'Бағытты белгілеу'
+                        : locale === 'en'
+                          ? 'Choose Direction'
+                          : 'Английский или Кодинг',
+                    text:
+                      locale === 'kk'
+                        ? 'Ваучер Ағылшын тілі және Бағдарламалау бағыттарына беріледі.'
+                        : locale === 'en'
+                          ? 'Vouchers cover English Language and Programming.'
+                          : 'Ваучер действует на Английский язык и Программирование (5–18 лет).',
+                  },
+                  {
+                    n: '04',
+                    title:
+                      locale === 'kk'
+                        ? 'Топқа қабылдау'
+                        : locale === 'en'
+                          ? 'Join Your Group'
+                          : 'Зачисление в группу',
+                    text:
+                      locale === 'kk'
+                        ? 'Шартқа қол қойған соң балаңыз бірден топта оқуды бастайды.'
+                        : locale === 'en'
+                          ? 'Once the voucher contract is signed, your child starts right away.'
+                          : 'Подпишите договор присоединения в ЛК OQU и начинайте занятия.',
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.n}
+                    className="rounded-2xl border border-ink-200/80 bg-card p-4 shadow-2xs"
+                  >
+                    <span className="text-xs font-extrabold text-brand-600">{item.n}</span>
+                    <h3 className="mt-1 text-sm font-extrabold text-ink-900">{item.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-ink-500">{item.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-4">
+              <div className="rounded-3xl border border-brand-500/30 bg-card p-6 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-extrabold text-brand-700">
+                    {locale === 'kk' ? 'Ваучер OQU' : locale === 'en' ? 'OQU Voucher' : 'По ваучеру OQU'}
+                  </span>
+                  <span className="text-2xl font-extrabold text-emerald-600">0 ₸ / мес</span>
+                </div>
+                <p className="mt-3 text-sm font-bold text-ink-900">
+                  {locale === 'kk'
+                    ? 'Ағылшын тілі · Бағдарламалау'
+                    : locale === 'en'
+                      ? 'English Language · Programming'
+                      : 'Английский язык · Программирование'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  {locale === 'kk'
+                    ? 'Мемлекеттік білім беру тапсырысы бойынша толықтай тегін.'
+                    : locale === 'en'
+                      ? '100% covered by the state educational voucher in Karaganda.'
+                      : 'Полностью оплачивается государственным образовательным заказом.'}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link
+                    href={`/${locale}/programs?payment=voucher`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-brand-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-brand-700"
+                  >
+                    {locale === 'kk'
+                      ? 'Ваучер топтарын көру'
+                      : locale === 'en'
+                        ? 'View Voucher Groups'
+                        : 'Смотреть группы по ваучеру'}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                  </Link>
+                  <Link
+                    href="#lead"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-card px-4 py-2 text-xs font-bold text-ink-800 transition hover:border-brand-400"
+                  >
+                    {locale === 'kk'
+                      ? 'Ваучер рәсімдеуге көмек'
+                      : locale === 'en'
+                        ? 'Get Help with Voucher'
+                        : 'Помочь оформить ваучер'}
+                  </Link>
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-ink-200 bg-card p-6 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-extrabold text-emerald-700">
+                    {locale === 'kk'
+                      ? 'Ақылы оқу (кезексіз)'
+                      : locale === 'en'
+                        ? 'Paid Tuition (No Queue)'
+                        : 'Платное обучение (без очереди)'}
+                  </span>
+                  <span className="text-2xl font-extrabold text-ink-900">20 000 ₸ / мес</span>
+                </div>
+                <p className="mt-3 text-sm font-bold text-ink-900">
+                  {locale === 'kk'
+                    ? 'Барлық 6 бағыт бойынша'
+                    : locale === 'en'
+                      ? 'All 6 Educational Directions'
+                      : 'Все 6 направлений центра'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  {locale === 'kk'
+                    ? 'Ментальды арифметика, информатика, ағылшын, мектепке дайындық, бағдарламалау, шахмат.'
+                    : locale === 'en'
+                      ? 'Mental Math, Computer Science, English, School Prep, Coding, and Chess.'
+                      : 'Ментальная арифметика, информатика, английский, подготовка к школе, программирование и шахматы.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="container-page py-14 sm:py-20">
@@ -310,6 +421,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 locale={locale}
                 dict={dict}
                 courseTitle={course.title}
+                courseSlug={course.slug}
               />
             ))}
           </div>
@@ -375,29 +487,21 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                     <span className="font-bold text-white">{content.settings.phone}</span>
                   </a>
                 ) : null}
-                {content.settings.email ? (
-                  <a
-                    href={`mailto:${content.settings.email}`}
-                    className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:bg-white/10"
-                  >
-                    <span className="text-white/60">{dict.common.email}</span>
-                    <span className="font-bold text-white">{content.settings.email}</span>
-                  </a>
-                ) : null}
-                {!content.settings.phone && !content.settings.email ? (
-                  <p className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white/65">
-                    {dict.contacts.contactsPending}
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/50">
+                    {dict.common.workHours}
                   </p>
-                ) : null}
+                  <BranchOpenStatus dict={dict} tone="inverse" />
+                </div>
               </div>
 
-              <Link
-                href={`/${locale}/contacts`}
-                className="group mt-6 inline-flex items-center gap-2 text-sm font-bold text-brand-300"
-              >
-                {dict.common.contactUs}
-                <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />
-              </Link>
+              <SocialLinks
+                whatsapp={content.settings.whatsapp}
+                telegram={content.settings.telegram}
+                instagram={content.settings.instagram}
+                variant="dark"
+                className="mt-6"
+              />
             </div>
 
             <div className="rounded-[2rem] border border-ink-200 bg-card p-7 shadow-sm sm:p-8">
@@ -407,17 +511,17 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
               </div>
               {content.branches.length > 0 ? (
                 <ul className="mt-4 grid gap-3">
-                  {content.branches.slice(0, 3).map((branch) => (
+                  {content.branches.slice(0, 3).map((raw) => {
+                    const branch = localizeBranch(raw, locale);
+                    return (
                     <li key={branch.id} className="rounded-xl border border-ink-100 bg-ink-50/60 px-4 py-3">
-                      <p className="text-sm font-bold text-ink-900">
-                        {localizeBranchName(branch.name, locale)}
-                      </p>
+                      <p className="text-sm font-bold text-ink-900">{branch.name}</p>
                       <p className="mt-1 text-xs text-ink-500">
-                        {[branch.city, branch.address].filter(Boolean).join(', ') ||
-                          dict.branches.addressPending}
+                        {formatBranchAddress(branch, locale) || dict.branches.addressPending}
                       </p>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="mt-4 text-sm text-ink-500">{dict.branches.emptyText}</p>

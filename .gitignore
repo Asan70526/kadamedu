@@ -30,7 +30,10 @@ green-api.json
 **/green-api.json
 
 # --- user uploads & backups ---------------------------------------------------
-uploads/
+# Runtime upload folders only — not the source modules named «uploads» (apps/*/src/modules/uploads).
+/uploads/
+apps/uploads/
+apps/*/uploads/
 backups/
 
 # --- build output -------------------------------------------------------------
@@ -89,3 +92,12 @@ Desktop.ini
 tmp/
 temp/
 .temp/
+
+# --- wa-bridge (office WhatsApp session, logs) --------------------------------
+apps/wa-bridge/session/
+apps/wa-bridge/logs/
+
+# --- local scratch ------------------------------------------------------------
+tmp-lh-*.json
+ssh-key-*
+.claude/

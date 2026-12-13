@@ -5,7 +5,7 @@ import { CourseCard } from '@/components/course-card';
 import { EmptyState } from '@/components/empty-state';
 import { PageHero } from '@/components/page-hero';
 import { localizeCourse } from '@/lib/content-i18n';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
@@ -19,10 +19,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.directions.title,
     description: dict.meta.directions.description,
-    alternates: {
-      canonical: `/${locale}/directions`,
-      languages: localeAlternates('/directions'),
-    },
+    alternates: pageAlternates(locale, '/directions'),
   };
 }
 

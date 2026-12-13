@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/empty-state';
 import { FaqAccordion } from '@/components/faq-accordion';
 import { PageHero } from '@/components/page-hero';
 import { localizeFaq } from '@/lib/content-i18n';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
@@ -19,10 +19,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.faq.title,
     description: dict.meta.faq.description,
-    alternates: {
-      canonical: `/${locale}/faq`,
-      languages: localeAlternates('/faq'),
-    },
+    alternates: pageAlternates(locale, '/faq'),
   };
 }
 
@@ -65,7 +62,7 @@ export default async function FaqPage({ params }: { params: Promise<{ locale: st
                 title={dict.faq.emptyTitle}
                 text={dict.faq.emptyText}
                 actionHref={`/${locale}/contacts#lead`}
-                actionLabel={dict.common.contactUs}
+                actionLabel={dict.common.bookTrial}
               />
             )}
           </div>

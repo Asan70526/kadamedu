@@ -5,6 +5,7 @@ import {
   Code2,
   Crown,
   Languages,
+  Monitor,
   Palette,
   Sparkles,
   type LucideIcon,
@@ -13,6 +14,7 @@ import {
 const ICONS: Record<string, LucideIcon> = {
   calculator: Calculator,
   bot: Bot,
+  monitor: Monitor,
   languages: Languages,
   'book-open': BookOpen,
   code: Code2,

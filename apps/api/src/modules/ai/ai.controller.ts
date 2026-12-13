@@ -11,6 +11,7 @@ import { getRequestMeta } from '../../common/utils/request';
 import type { AuthUser } from '../../common/auth/auth-user.interface';
 import type { Request } from 'express';
 import { AiService } from './ai.service';
+import { AiSalesAnalyticsService } from './ai-sales-analytics.service';
 
 const knowledgeQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
@@ -24,9 +25,21 @@ const suggestionsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
+const salesQuerySchema = z.object({
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+
+const directorChatSchema = z.object({
+  question: z.string().trim().min(2).max(2000),
+});
+
 @Controller('ai')
 export class AiController {
-  constructor(private readonly ai: AiService) {}
+  constructor(
+    private readonly ai: AiService,
+    private readonly salesAnalytics: AiSalesAnalyticsService,
+  ) {}
 
   @Get('status')
   @RequirePermissions('ai:read')
@@ -48,6 +61,18 @@ export class AiController {
     @Req() request: Request,
   ) {
     return this.ai.updateSettings(body, user, getRequestMeta(request));
+  }
+
+  @Post('probe')
+  @RequirePermissions('ai:write')
+  probe() {
+    return this.ai.probeModel();
+  }
+
+  @Post('smoke')
+  @RequirePermissions('ai:write')
+  smoke() {
+    return this.ai.smokeFunnel();
   }
 
   @Get('knowledge')
@@ -129,5 +154,21 @@ export class AiController {
     @Req() request: Request,
   ) {
     return this.ai.rejectSuggestion(user, id, getRequestMeta(request));
+  }
+
+  @Get('sales-overview')
+  @RequirePermissions('analytics:view')
+  salesOverview(
+    @Query(new ZodValidationPipe(salesQuerySchema)) query: z.infer<typeof salesQuerySchema>,
+  ) {
+    return this.salesAnalytics.salesOverview(query.from, query.to);
+  }
+
+  @Post('director-chat')
+  @RequirePermissions('ai:read')
+  directorChat(
+    @Body(new ZodValidationPipe(directorChatSchema)) body: z.infer<typeof directorChatSchema>,
+  ) {
+    return this.salesAnalytics.directorAnswer(body.question);
   }
 }

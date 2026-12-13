@@ -19,6 +19,13 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(`/${DEFAULT_LOCALE}${search}`, request.url));
   }
 
+  // AI agents asking for Markdown get the page's Markdown version from the same content.
+  if (/\btext\/markdown\b/i.test(request.headers.get('accept') ?? '')) {
+    const headers = new Headers(request.headers);
+    headers.set('x-markdown-path', pathname);
+    return NextResponse.rewrite(new URL('/api/markdown', request.url), { request: { headers } });
+  }
+
   const segments = pathname.split('/').filter(Boolean);
   const first = segments[0] ?? DEFAULT_LOCALE;
   const locale = isLocale(first) ? first : DEFAULT_LOCALE;
@@ -26,7 +33,10 @@ export function proxy(request: NextRequest) {
   const headers = new Headers(request.headers);
   headers.set('x-kadamedu-locale', locale);
 
-  return NextResponse.next({ request: { headers } });
+  const response = NextResponse.next({ request: { headers } });
+  // The same URL answers HTML or Markdown depending on Accept, so caches must key on it.
+  response.headers.append('Vary', 'Accept');
+  return response;
 }
 
 export const config = {

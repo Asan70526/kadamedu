@@ -1,5 +1,10 @@
-/** Same-origin by default (Next rewrite → Nest) to avoid browser CORS/Failed to fetch. */
+/** Same-origin by default (CRM Worker proxy → API v2) to avoid browser CORS/Failed to fetch. */
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api/v1').replace(/\/+$/, '');
+/**
+ * The browser may call the API origin directly (saves the CRM Worker proxy hop). Auth is a
+ * Bearer token, not cookies, so cross-origin calls send no credentials.
+ */
+const API_CREDENTIALS: RequestCredentials = /^https?:\/\//i.test(API_URL) ? 'omit' : 'include';
 
 export const TOKEN_KEY = 'kadamedu_crm_access';
 export const REFRESH_KEY = 'kadamedu_crm_refresh';
@@ -33,7 +38,14 @@ export type Lead = {
   source: string;
   status: string;
   kanbanPosition: number;
+  paymentPath?: string | null;
   lostReason: string | null;
+  lostReasonCode?: string | null;
+  wonReasonCode?: string | null;
+  lastParentMessageAt?: string | null;
+  doNotContact?: boolean;
+  handoffAt?: string | null;
+  nextActionAt?: string | null;
   branchId: string | null;
   courseId: string | null;
   managerId: string | null;
@@ -106,7 +118,14 @@ export type ConversationRow = {
   lastMessageAt?: string | null;
   lastMessagePreview?: string | null;
   channel?: { id: string; type: string; name: string } | null;
-  assignedUser?: { id: string; name: string } | null;
+  assignedUser?: { id: string; name: string; avatarUrl?: string | null } | null;
+  assignedUserId?: string | null;
+  /** «Менеджер» tab: when / why the chat went to a person, and the AI's summary for them. */
+  handoffAt?: string | null;
+  handoffReason?: string | null;
+  handoffSummary?: string | null;
+  /** Oldest client message no person has answered yet (manager chats only). */
+  waitingSince?: string | null;
   client?: {
     id: string;
     parentName: string;
@@ -115,7 +134,12 @@ export type ConversationRow = {
     lastSeenAt?: string | null;
     online?: boolean;
   } | null;
-  lead?: { id: string; number: number; status: string } | null;
+  lead?: {
+    id: string;
+    number: number;
+    status: string;
+    course?: { id: string; title?: string | null } | null;
+  } | null;
 };
 
 export type ChannelRow = {
@@ -133,6 +157,14 @@ export type ConversationStats = {
   pending: number;
   unread: number;
   unassigned: number;
+  /** Chats the AI handles («ИИ» tab). */
+  ai?: number;
+  /** Chats with a manager («Менеджер» tab). */
+  manager?: number;
+  /** Manager chats where the client's last message is still unanswered. */
+  managerWaiting?: number;
+  managerOverdue?: number;
+  overdueHours?: number;
 };
 
 export type Paginated<T> = {
@@ -144,8 +176,24 @@ export type Paginated<T> = {
 };
 
 export type SiteCatalog = {
-  branches?: Array<{ id: string; name?: string; slug?: string }>;
-  courses?: Array<{ id: string; title?: string; slug?: string }>;
+  settings?: {
+    orgName?: string | null;
+    tagline?: string | null;
+    phone?: string | null;
+    whatsapp?: string | null;
+    telegram?: string | null;
+    instagram?: string | null;
+  } | null;
+  branches?: Array<{ id: string; name?: string; slug?: string; city?: string | null }>;
+  courses?: Array<{
+    id: string;
+    title?: string;
+    slug?: string;
+    programs?: Array<{ id: string; title?: string }>;
+  }>;
+  teachers?: Array<{ id: string; name?: string }>;
+  testimonials?: Array<{ id: string }>;
+  faq?: Array<{ id: string; question?: string }>;
 };
 
 async function rawFetch(path: string, options: RequestInit & { token?: string | null } = {}) {
@@ -153,10 +201,9 @@ async function rawFetch(path: string, options: RequestInit & { token?: string | 
   return fetch(`${API_URL}${path}`, {
     cache: 'no-store',
     ...rest,
-    credentials: 'include',
+    credentials: API_CREDENTIALS,
     headers: {
       'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
@@ -164,10 +211,14 @@ async function rawFetch(path: string, options: RequestInit & { token?: string | 
 }
 
 async function parseError(response: Response): Promise<string> {
-  const payload = (await response.json().catch(() => null)) as { message?: string | string[] } | null;
-  return Array.isArray(payload?.message)
-    ? payload.message.join(', ')
-    : payload?.message || `Ошибка ${response.status}`;
+  const payload = (await response.json().catch(() => null)) as {
+    message?: string | string[];
+    error?: { message?: string | string[] };
+  } | null;
+  const message = payload?.error?.message ?? payload?.message;
+  return Array.isArray(message)
+    ? message.join(', ')
+    : message || `Ошибка ${response.status}`;
 }
 
 /** Refresh access token using stored refresh token / cookie. */
@@ -176,9 +227,14 @@ export async function refreshSession(): Promise<string | null> {
   refreshInFlight = (async () => {
     try {
       const storedRefresh = getRefreshToken();
+      // Avoid POST /auth/refresh with {} — API validates refreshToken as required (400).
+      if (!storedRefresh) {
+        clearToken();
+        return null;
+      }
       const response = await rawFetch('/auth/refresh', {
         method: 'POST',
-        body: JSON.stringify(storedRefresh ? { refreshToken: storedRefresh } : {}),
+        body: JSON.stringify({ refreshToken: storedRefresh }),
       });
       if (!response.ok) {
         clearToken();
@@ -210,7 +266,7 @@ async function api<T>(
   try {
     response = await rawFetch(path, fetchOptions);
   } catch {
-    throw new Error('Нет связи с API. Проверьте, что Nest запущен на :4000');
+    throw new Error('Нет связи с API. Проверьте сетевое подключение и адрес API.');
   }
 
   if (response.status === 401 && !skipRefresh && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) {
@@ -219,7 +275,7 @@ async function api<T>(
       try {
         response = await rawFetch(path, { ...fetchOptions, token: next });
       } catch {
-        throw new Error('Нет связи с API. Проверьте, что Nest запущен на :4000');
+        throw new Error('Нет связи с API. Проверьте сетевое подключение и адрес API.');
       }
     }
   }
@@ -242,9 +298,17 @@ export async function login(email: string, password: string): Promise<LoginResul
   return result;
 }
 
+export async function updateOwnPassword(token: string, password: string): Promise<void> {
+  await api<{ ok: boolean }>('/auth/password', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ password }),
+  });
+}
+
 export async function logoutRequest(): Promise<void> {
   try {
-    await rawFetch('/auth/logout', { method: 'POST', body: '{}' });
+    await rawFetch('/auth/logout', { method: 'POST', token: getToken(), body: '{}' });
   } catch {
     /* ignore */
   } finally {
@@ -283,6 +347,11 @@ export async function fetchBoard(token: string): Promise<BoardResponse> {
   return api<BoardResponse>('/leads/board', { token });
 }
 
+/** Column counts only — use on dashboard instead of full kanban payload. */
+export async function fetchBoardSummary(token: string): Promise<BoardResponse> {
+  return api<BoardResponse>('/leads/board-summary', { token });
+}
+
 export async function fetchLeads(
   token: string,
   query: {
@@ -290,6 +359,8 @@ export async function fetchLeads(
     search?: string;
     status?: string;
     source?: string;
+    managerId?: string;
+    branchId?: string;
     pageSize?: number;
   } = {},
 ): Promise<Paginated<Lead>> {
@@ -298,6 +369,8 @@ export async function fetchLeads(
   if (query.search) params.set('search', query.search);
   if (query.status) params.set('status', query.status);
   if (query.source) params.set('source', query.source);
+  if (query.managerId) params.set('managerId', query.managerId);
+  if (query.branchId) params.set('branchId', query.branchId);
   params.set('pageSize', String(query.pageSize ?? 50));
   const qs = params.toString();
   return api<Paginated<Lead>>(`/leads${qs ? `?${qs}` : ''}`, { token });
@@ -342,6 +415,19 @@ export async function assignLead(
     method: 'PATCH',
     token,
     body: JSON.stringify({ managerId }),
+  });
+}
+
+/** Set or clear the date of the next contact with the lead (reminder). */
+export async function setLeadNextAction(
+  token: string,
+  id: string,
+  nextActionAt: string | null,
+): Promise<Lead> {
+  return api<Lead>(`/leads/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify({ nextActionAt }),
   });
 }
 
@@ -518,6 +604,9 @@ export async function fetchConversations(
     channelType?: string;
     pageSize?: number;
     search?: string;
+    unreadOnly?: boolean;
+    assignedUserId?: string;
+    mode?: 'AI' | 'MANAGER';
   } = {},
 ): Promise<Paginated<ConversationRow>> {
   const params = new URLSearchParams();
@@ -525,6 +614,10 @@ export async function fetchConversations(
   if (query.channelId) params.set('channelId', query.channelId);
   if (query.channelType) params.set('channelType', query.channelType);
   if (query.search) params.set('search', query.search);
+  // The API coerces any value to true, so only send the flag when it is on.
+  if (query.unreadOnly) params.set('unreadOnly', 'true');
+  if (query.assignedUserId) params.set('assignedUserId', query.assignedUserId);
+  if (query.mode) params.set('mode', query.mode);
   params.set('pageSize', String(query.pageSize ?? 50));
   const qs = params.toString();
   return api<Paginated<ConversationRow>>(`/conversations${qs ? `?${qs}` : ''}`, { token });
@@ -540,9 +633,13 @@ export async function fetchConversation(
 export async function fetchConversationMessages(
   token: string,
   id: string,
+  query: { before?: string; limit?: number } = {},
 ): Promise<{ items: ChatMessage[]; hasMore: boolean }> {
+  const params = new URLSearchParams();
+  params.set('limit', String(query.limit ?? 50));
+  if (query.before) params.set('before', query.before);
   return api<{ items: ChatMessage[]; hasMore: boolean }>(
-    `/conversations/${id}/messages?limit=80`,
+    `/conversations/${id}/messages?${params.toString()}`,
     { token },
   );
 }
@@ -584,10 +681,9 @@ export async function uploadFile(
   form.append('file', file, name);
   const response = await fetch(`${API_URL}/uploads`, {
     method: 'POST',
-    credentials: 'include',
+    credentials: API_CREDENTIALS,
     headers: {
       Authorization: `Bearer ${token}`,
-      'Cache-Control': 'no-cache',
     },
     body: form,
   });
@@ -606,6 +702,40 @@ export async function takeoverConversation(token: string, id: string) {
   return api<ConversationRow>(`/conversations/${id}/takeover`, { method: 'POST', token });
 }
 
+export async function handoffToManager(token: string, id: string, note?: string) {
+  return api<ConversationRow>(`/conversations/${id}/handoff`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(note ? { note } : {}),
+  });
+}
+
+export async function returnConversationToAi(token: string, id: string) {
+  return api<ConversationRow>(`/conversations/${id}/return-ai`, { method: 'POST', token });
+}
+
+export async function fetchTelegramLink(token: string) {
+  return api<{ linked: boolean; botUsername: string }>('/me/telegram', { token });
+}
+
+export async function createTelegramLink(token: string) {
+  return api<{ url: string; expiresInMinutes: number }>('/me/telegram/link', { method: 'POST', token });
+}
+
+export async function unlinkTelegram(token: string) {
+  return api<{ ok: boolean }>('/me/telegram', { method: 'DELETE', token });
+}
+
+export type HandoffTimings = { reminderMinutes: number; escalationMinutes: number; overdueHours: number };
+
+export async function fetchHandoffSettings(token: string) {
+  return api<HandoffTimings>('/handoff/settings', { token });
+}
+
+export async function saveHandoffSettings(token: string, value: HandoffTimings) {
+  return api<HandoffTimings>('/handoff/settings', { method: 'PUT', token, body: JSON.stringify(value) });
+}
+
 export async function deleteConversation(token: string, id: string) {
   return api<{ ok: boolean; id: string }>(`/conversations/${id}`, { method: 'DELETE', token });
 }
@@ -620,7 +750,7 @@ export async function fetchChannels(token: string): Promise<ChannelRow[]> {
 
 export type MessagingChannelStatus = {
   type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM';
-  provider: 'baileys' | 'gramjs' | 'meta' | null;
+  provider: 'baileys' | 'gramjs' | 'meta' | 'whatsapp-cloud' | 'telegram-bot' | null;
   state: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'ERROR';
   statusMessage: string | null;
   accountLabel: string | null;
@@ -631,6 +761,25 @@ export type MessagingChannelStatus = {
   hint: string | null;
   qr?: string | null;
   qrDataUrl?: string | null;
+  /** WhatsApp only: the office computer that holds the WhatsApp session (wa-bridge). */
+  bridge?: WhatsAppBridgeInfo;
+};
+
+export type WhatsAppBridgeState = 'QR' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'LOGGED_OUT';
+
+export type WhatsAppBridgeInfo = {
+  online: boolean;
+  state: WhatsAppBridgeState;
+  phone: string | null;
+  updatedAt: string;
+};
+
+export type WhatsAppEmbeddedSignupConfig = {
+  appId: string;
+  configId: string;
+  featureType: 'whatsapp_business_app_onboarding';
+  graphVersion: string;
+  sdkVersion: string;
 };
 
 export type MessagingStatus = {
@@ -646,10 +795,55 @@ export async function connectMessaging(
   token: string,
   type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM',
 ) {
-  return api<{ channelId: string; oauthUrl?: string }>('/messaging/connect', {
+  return api<{
+    channelId: string | null;
+    oauthUrl?: string;
+    mode?: 'whatsapp_coexistence_embedded_signup' | 'whatsapp_bridge_qr';
+    config?: WhatsAppEmbeddedSignupConfig;
+    bridgeOnline?: boolean;
+  }>('/messaging/connect', {
     method: 'POST',
     token,
     body: JSON.stringify({ type }),
+  });
+}
+
+export async function fetchWhatsAppEmbeddedSignupConfig(token: string) {
+  return api<WhatsAppEmbeddedSignupConfig>('/messaging/whatsapp/embedded-signup-config', {
+    token,
+  });
+}
+
+export async function completeWhatsAppCoexistence(
+  token: string,
+  body: {
+    code: string;
+    wabaId?: string;
+    phoneNumberId?: string;
+    event?: string;
+    /** Page the Facebook SDK login ran on: Meta may require it as redirect_uri for the code exchange. */
+    redirectUri?: string;
+    /** redirect_uri the Facebook SDK used in its login dialog (the code is bound to it). */
+    dialogRedirectUri?: string;
+  },
+) {
+  return api<{
+    ok: boolean;
+    mode: 'coexistence';
+    channelId: string;
+    wabaId: string;
+    phoneNumberId: string;
+    accountLabel: string | null;
+    isOnBizApp: boolean | null;
+    platformType: string | null;
+    sync: {
+      contacts: { ok: boolean; requestId: string | null; declinedOrAlreadySynced: boolean };
+      history: { ok: boolean; requestId: string | null; declinedOrAlreadySynced: boolean };
+    };
+  }>('/messaging/whatsapp/coexistence/complete', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(body),
   });
 }
 
@@ -668,7 +862,13 @@ export async function reconnectMessaging(
   token: string,
   type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM',
 ) {
-  return api<{ channelId: string; oauthUrl?: string }>('/messaging/reconnect', {
+  return api<{
+    channelId: string | null;
+    oauthUrl?: string;
+    mode?: 'whatsapp_coexistence_embedded_signup' | 'whatsapp_bridge_qr';
+    config?: WhatsAppEmbeddedSignupConfig;
+    bridgeOnline?: boolean;
+  }>('/messaging/reconnect', {
     method: 'POST',
     token,
     body: JSON.stringify({ type }),
@@ -681,20 +881,370 @@ export async function fetchInstagramOAuthUrl(token: string) {
 
 export async function fetchWhatsAppQr(token: string) {
   return api<{
-    qr: string | null;
-    qrDataUrl?: string | null;
-    state: string;
-    accountLabel: string | null;
+    online: boolean;
+    state: WhatsAppBridgeState;
+    qrDataUrl: string | null;
+    phone: string | null;
+    updatedAt: string;
   }>('/messaging/whatsapp/qr', { token });
 }
 
+function originFromApiUrl(apiUrl: string): string | null {
+  const trimmed = apiUrl.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  return trimmed.replace(/\/api\/v1$/i, '');
+}
+
+/** Realtime / uploads origin. Prefer configured API origin, with the Worker as the production default. */
 export function getWsUrl() {
-  if (typeof window === 'undefined') return process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
-  return process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
+  const explicit = (process.env.NEXT_PUBLIC_WS_URL || '').replace(/\/+$/, '');
+  if (explicit) return explicit;
+
+  const fromApi = originFromApiUrl(process.env.NEXT_PUBLIC_API_URL || '');
+  if (fromApi) return fromApi;
+
+  return 'https://api.kadamedu.site';
 }
 
 export async function fetchSiteCatalog(): Promise<SiteCatalog> {
   return api<SiteCatalog>('/public/site?locale=ru');
+}
+
+export type AiSalesOverview = {
+  period: { from: string | null; to: string | null };
+  updatedAt: string;
+  oqu: {
+    available: boolean;
+    reason?: string;
+    totals?: {
+      studentsTotal: number | null;
+      studentsActive: number | null;
+      groups: number | null;
+      revenue: number | null;
+      paymentsCount: number | null;
+    };
+    organizations?: Array<{
+      code: string;
+      name: string;
+      studentsTotal: number | null;
+      studentsActive: number | null;
+      groups: number | null;
+      revenue: number | null;
+      paymentsCount: number | null;
+      attendanceRate: number | null;
+    }>;
+  };
+  kpis: {
+    totalLeads: number;
+    consultation: number;
+    awaitingPayment: number;
+    awaitingVoucher: number;
+    won: number;
+    lost: number;
+    lostRefusal: number;
+    lostNoResponse72h: number;
+    handoffs: number;
+    aiMessages: number;
+    conversionPercent: number | null;
+  };
+};
+
+export type KnowledgeEntry = {
+  id: string;
+  language: string;
+  category: string;
+  question: string;
+  answer: string;
+  isActive: boolean;
+};
+
+export async function fetchAiSalesOverview(token: string, from?: string, to?: string) {
+  const params = new URLSearchParams();
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  const q = params.toString();
+  return api<AiSalesOverview>(`/ai/sales-overview${q ? `?${q}` : ''}`, { token });
+}
+
+export async function postDirectorChat(token: string, question: string) {
+  return api<{ answer: string; data?: AiSalesOverview }>('/ai/director-chat', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ question }),
+  });
+}
+
+export async function fetchKnowledge(token: string) {
+  return api<KnowledgeEntry[]>('/ai/knowledge', { token });
+}
+
+export async function downloadOquExport(token: string) {
+  const response = await rawFetch('/oqu/export.csv', { token });
+  if (!response.ok) throw new Error(await parseError(response));
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'oqu-analytics.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export type OquContingentGroup = {
+  id: string;
+  organizationId: string;
+  organizationCode: string;
+  organizationName: string;
+  name: string;
+  teacherName: string | null;
+  direction: string | null;
+  capacity: number | null;
+  enrolledCount: number | null;
+  updatedAt: string;
+};
+
+export type OquContingentStudent = {
+  id: string;
+  organizationCode: string;
+  organizationName: string;
+  fullName: string;
+  age: number | null;
+  groupName: string;
+  specialization: string;
+  status: string;
+  updatedAt: string;
+};
+
+export type OquContingentResponse = {
+  groups: OquContingentGroup[];
+  students: OquContingentStudent[];
+  syncRuns: Array<{
+    id: string;
+    organizationCode: string;
+    organizationName: string;
+    fileName: string;
+    status: string;
+    rowsTotal: number;
+    rowsImported: number;
+    createdAt: string;
+  }>;
+};
+
+export async function fetchOquContingent(
+  token: string,
+  organizationCode?: 'stepnoy-4' | 'karbysheva-15',
+) {
+  const qs = organizationCode ? `?organizationCode=${organizationCode}` : '';
+  return api<OquContingentResponse>(`/oqu/contingent${qs}`, { token });
+}
+
+export async function importOquCsv(
+  token: string,
+  body: {
+    organizationCode: 'stepnoy-4' | 'karbysheva-15';
+    entity: 'students' | 'groups' | 'payments' | 'attendance';
+    fileName?: string;
+    csvText: string;
+  },
+) {
+  return api<{
+    id: string;
+    status: string;
+    rowsTotal: number;
+    rowsImported: number;
+  }>('/oqu/import', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function createOquStudent(
+  token: string,
+  body: {
+    organizationCode: 'stepnoy-4' | 'karbysheva-15';
+    fullName: string;
+    specialization: string;
+    groupName: string;
+    age?: number | null;
+  },
+) {
+  return api<OquContingentStudent>('/oqu/students', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateOquStudent(
+  token: string,
+  id: string,
+  body: {
+    fullName?: string;
+    specialization?: string;
+    groupName?: string;
+    organizationCode?: 'stepnoy-4' | 'karbysheva-15';
+    age?: number | null;
+  },
+) {
+  return api<{
+    id: string;
+    fullName: string;
+    age: number | null;
+    groupName: string;
+    specialization: string;
+  }>(`/oqu/students/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteOquStudent(token: string, id: string) {
+  return api<{ ok: boolean; id: string }>(`/oqu/students/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function createOquGroup(
+  token: string,
+  body: {
+    organizationCode: 'stepnoy-4' | 'karbysheva-15';
+    name: string;
+    direction: string;
+    teacherName?: string;
+    capacity?: number | null;
+  },
+) {
+  return api<{ ok: boolean; name: string; direction: string }>('/oqu/groups', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updateOquGroup(
+  token: string,
+  id: string,
+  body: {
+    name?: string;
+    direction?: string;
+    teacherName?: string | null;
+    organizationCode?: 'stepnoy-4' | 'karbysheva-15';
+    capacity?: number | null;
+  },
+) {
+  return api<{
+    id: string;
+    name: string;
+    direction: string;
+    teacherName: string;
+    capacity: number | null;
+  }>(`/oqu/groups/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteOquGroup(token: string, id: string) {
+  return api<{ ok: boolean; id: string }>(`/oqu/groups/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export type AutomationRule = {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  isEnabled: boolean;
+};
+
+export type AiStatusDto = {
+  configured: boolean;
+  enabled: boolean;
+  ready: boolean;
+  hasApiKey?: boolean;
+  provider: string;
+  model: string | null;
+  baseUrl: string | null;
+  defaultMode: string;
+  reason: string;
+  maxAutoMessages: number;
+  dailyRequestCap?: number;
+  dailyRequestUsed?: number;
+};
+
+export type AiSettingsDto = {
+  enabled: boolean;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  systemPromptRu: string;
+  systemPromptKk: string;
+  defaultMode: string;
+  workingHoursStart: string;
+  workingHoursEnd: string;
+  handoffKeywords: string[];
+  maxAutoMessages: number;
+  dailyRequestCap?: number;
+  hasApiKey?: boolean;
+  probe?: { ok: boolean; detail: string } | null;
+};
+
+export async function fetchAutomationRules(token: string) {
+  return api<AutomationRule[]>('/automation', { token });
+}
+
+export async function fetchAiStatus(token: string) {
+  return api<AiStatusDto>('/ai/status', { token });
+}
+
+export async function fetchAiSettings(token: string) {
+  return api<AiSettingsDto>('/ai/settings', { token });
+}
+
+export async function updateAiSettings(
+  token: string,
+  body: {
+    enabled: boolean;
+    provider: string;
+    baseUrl: string;
+    model: string;
+    apiKey?: string;
+    temperature: number;
+    systemPromptRu: string;
+    systemPromptKk: string;
+    defaultMode: string;
+    workingHoursStart: string;
+    workingHoursEnd: string;
+    handoffKeywords: string[];
+    maxAutoMessages: number;
+    dailyRequestCap?: number;
+  },
+) {
+  return api<AiSettingsDto>('/ai/settings', {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(body),
+  });
+}
+
+export async function probeAi(token: string) {
+  return api<{ ok: boolean; detail: string }>('/ai/probe', { method: 'POST', token });
+}
+
+export async function smokeAi(token: string) {
+  return api<{
+    readyForLiveMessenger: boolean;
+    probe: { ok: boolean; detail: string };
+    funnel: Record<string, unknown>;
+    status: AiStatusDto;
+  }>('/ai/smoke', { method: 'POST', token });
 }
 
 export function getApiUrl() {
@@ -732,3 +1282,4 @@ export function clearToken() {
   window.localStorage.removeItem(TOKEN_KEY);
   window.localStorage.removeItem(REFRESH_KEY);
 }
+

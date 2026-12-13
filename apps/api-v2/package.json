@@ -1,0 +1,32 @@
+{
+  "name": "@kadamedu/api-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/write-dev-vars.mjs && wrangler dev -c wrangler.local.jsonc --port 8787 --ip 127.0.0.1",
+    "dev:remote": "wrangler dev --remote -c wrangler.jsonc --port 8787 --ip 127.0.0.1",
+    "dev:nodb": "wrangler dev src/index.ts --port 8787 --ip 127.0.0.1",
+    "smoke:db": "node scripts/smoke-db.mjs",
+    "smoke:public": "node scripts/smoke-public.mjs",
+    "prepare:local": "node scripts/write-dev-vars.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cf-typegen": "wrangler types --env-interface Env cloudflare-env.d.ts",
+    "deploy": "wrangler deploy -c wrangler.jsonc"
+  },
+  "dependencies": {
+    "@kadamedu/shared": "*",
+    "hono": "^4.13.17",
+    "jose": "^6.2.16",
+    "postgres": "^3.4.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251108.0",
+    "typescript": "5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.158.0"
+  }
+}

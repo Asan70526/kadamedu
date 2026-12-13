@@ -66,7 +66,7 @@ export class InstagramService {
     const configId = this.config.get<string>('META_CONFIG_ID', '')?.trim() || '';
     const redirectUri =
       this.config.get<string>('META_REDIRECT_URI', '')?.trim() ||
-      `${this.config.get<string>('API_PUBLIC_URL', 'http://localhost:4000')}/api/v1/messaging/instagram/callback`;
+      `${this.config.get<string>('API_PUBLIC_URL', 'https://api.kadamedu.site')}/api/v1/messaging/instagram/callback`;
     const verifyToken = this.config.get<string>('META_WEBHOOK_VERIFY_TOKEN', '')?.trim() || '';
     const forceLegacy =
       (this.config.get<string>('META_OAUTH_LEGACY', '')?.trim() || '').toLowerCase() === 'true';
@@ -251,8 +251,11 @@ export class InstagramService {
     if (!asset) {
       const withIg = pages.filter((p) => p.instagram_business_account?.id).length;
       const withToken = pages.filter((p) => p.access_token).length;
+      const pageSummary = pages
+        .map((p) => `${p.id ?? '?'}:${p.name ?? '?'}:ig=${p.instagram_business_account?.id ? '1' : '0'}`)
+        .join('|');
       this.logger.warn(
-        `Instagram OAuth: no usable IG Page asset pages=${pages.length} withIg=${withIg} withPageToken=${withToken} clientBusinessId=${profile.clientBusinessId ?? 'n/a'}`,
+        `Instagram OAuth: no usable IG Page asset pages=${pages.length} withIg=${withIg} withPageToken=${withToken} clientBusinessId=${profile.clientBusinessId ?? 'n/a'} pages=[${pageSummary}]`,
       );
       // Short machine reason for CRM redirect (avoid dumping long RU text into URL).
       throw new BadRequestException('no_ig_linked_page');
@@ -674,7 +677,11 @@ export class InstagramService {
     return json.data || [];
   }
 
-  /** Page edges sometimes omit access_token; fetch it from the Page node when IG is present. */
+  /**
+   * Fill missing Page access_token / instagram_business_account.
+   * Business Manager Page roles often omit IG on /me/accounts until the Page node
+   * is read with the Page token (or ads_read / business_management on the user token).
+   */
   private async ensurePageAccessTokens(
     pages: GraphPage[],
     userOrSystemToken: string,
@@ -686,22 +693,44 @@ export class InstagramService {
         out.push(page);
         continue;
       }
-      const url = new URL(`https://graph.facebook.com/v21.0/${page.id}`);
-      url.searchParams.set(
-        'fields',
-        'id,name,access_token,instagram_business_account{id,username,name}',
-      );
-      url.searchParams.set('access_token', userOrSystemToken);
-      const res = await fetch(url);
-      if (!res.ok) {
-        this.logger.warn(`Meta page ${page.id} enrich failed status=${res.status}`);
-        out.push(page);
-        continue;
+
+      let current: GraphPage = { ...page };
+      current = await this.enrichPageNode(current, userOrSystemToken);
+      if (!current.instagram_business_account?.id && current.access_token) {
+        current = await this.enrichPageNode(current, current.access_token);
       }
-      const enriched = (await res.json()) as GraphPage;
-      out.push({ ...page, ...enriched });
+      out.push(current);
     }
     return out;
+  }
+
+  private async enrichPageNode(page: GraphPage, accessToken: string): Promise<GraphPage> {
+    if (!page.id) return page;
+    const url = new URL(`https://graph.facebook.com/v21.0/${page.id}`);
+    url.searchParams.set(
+      'fields',
+      'id,name,access_token,instagram_business_account{id,username,name},connected_instagram_account{id,username,name}',
+    );
+    url.searchParams.set('access_token', accessToken);
+    const res = await fetch(url);
+    if (!res.ok) {
+      this.logger.warn(`Meta page ${page.id} enrich failed status=${res.status}`);
+      return page;
+    }
+    const enriched = (await res.json()) as GraphPage & {
+      connected_instagram_account?: { id?: string; username?: string; name?: string } | null;
+    };
+    const ig =
+      enriched.instagram_business_account?.id
+        ? enriched.instagram_business_account
+        : enriched.connected_instagram_account?.id
+          ? enriched.connected_instagram_account
+          : page.instagram_business_account;
+    return {
+      ...page,
+      ...enriched,
+      instagram_business_account: ig ?? null,
+    };
   }
 
   private async persistConnectedChannel(input: {

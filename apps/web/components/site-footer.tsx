@@ -1,14 +1,10 @@
 import Link from 'next/link';
-import { Clock, Mail, MapPin, MessageCircle, Phone, Send } from 'lucide-react';
+import { Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
+import { SocialLinks } from '@/components/social-links';
 import type { Dictionary, Locale } from '@/lib/i18n';
 import type { SiteSettings } from '@/lib/types';
-import {
-  formatPhoneForHref,
-  instagramHref,
-  telegramHref,
-  whatsappHref,
-} from '@/lib/site';
+import { formatPhoneForHref } from '@/lib/site';
 
 interface SiteFooterProps {
   locale: Locale;
@@ -18,14 +14,13 @@ interface SiteFooterProps {
 
 export function SiteFooter({ locale, dict, settings }: SiteFooterProps) {
   const year = new Date().getFullYear();
-  const wa = whatsappHref(settings.whatsapp);
-  const tg = telegramHref(settings.telegram);
-  const ig = instagramHref(settings.instagram);
 
   const nav = [
-    { label: dict.nav.about, path: '/about' },
+    { label: dict.nav.home, path: '' },
     { label: dict.nav.directions, path: '/directions' },
     { label: dict.nav.programs, path: '/programs' },
+    { label: dict.nav.parents, path: '/parents' },
+    { label: dict.quiz.title, path: '/quiz' },
     { label: dict.nav.teachers, path: '/teachers' },
     { label: dict.nav.branches, path: '/branches' },
     { label: dict.nav.reviews, path: '/reviews' },
@@ -33,7 +28,14 @@ export function SiteFooter({ locale, dict, settings }: SiteFooterProps) {
     { label: dict.nav.contacts, path: '/contacts' },
   ];
 
-  const hasContacts = Boolean(settings.phone || settings.email || settings.workHours);
+  const hasContacts = Boolean(
+    settings.phone ||
+      settings.email ||
+      settings.workHours ||
+      settings.whatsapp ||
+      settings.telegram ||
+      settings.instagram,
+  );
 
   return (
     <footer className="surface-inverse mt-24 text-white/70">
@@ -92,12 +94,14 @@ export function SiteFooter({ locale, dict, settings }: SiteFooterProps) {
                   </a>
                 </li>
               ) : null}
-              {settings.workHours ? (
-                <li className="flex items-start gap-2.5">
-                  <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand-400" aria-hidden />
-                  {settings.workHours}
-                </li>
-              ) : null}
+              <li className="flex items-start gap-2.5">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand-400" aria-hidden />
+                <span>
+                  {dict.branches.scheduleWeekdays} 09:00–18:00
+                  <br />
+                  {dict.branches.scheduleWeekend}: {dict.branches.dayOff}
+                </span>
+              </li>
               {settings.legalAddress ? (
                 <li className="flex items-start gap-2.5">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-400" aria-hidden />
@@ -109,41 +113,13 @@ export function SiteFooter({ locale, dict, settings }: SiteFooterProps) {
             <p className="mt-5 text-sm leading-relaxed text-white/45">{dict.footer.contactsPending}</p>
           )}
 
-          <div className="mt-5 flex items-center gap-2">
-            {wa ? (
-              <a
-                href={wa}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="WhatsApp"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/70 transition hover:border-brand-400/40 hover:text-white"
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden />
-              </a>
-            ) : null}
-            {tg ? (
-              <a
-                href={tg}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="Telegram"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/70 transition hover:border-brand-400/40 hover:text-white"
-              >
-                <Send className="h-4 w-4" aria-hidden />
-              </a>
-            ) : null}
-            {ig ? (
-              <a
-                href={ig}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="Instagram"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/70 transition hover:border-brand-400/40 hover:text-white"
-              >
-                <span className="text-xs font-bold">IG</span>
-              </a>
-            ) : null}
-          </div>
+          <SocialLinks
+            whatsapp={settings.whatsapp}
+            telegram={settings.telegram}
+            instagram={settings.instagram}
+            variant="dark"
+            className="mt-5"
+          />
         </div>
 
         <div>

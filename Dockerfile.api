@@ -1,0 +1,25 @@
+FROM node:22-bookworm-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/
+COPY packages/shared/package.json packages/shared/
+COPY packages/database/package.json packages/database/
+RUN npm ci --ignore-scripts
+
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run build --workspace=@kadamedu/shared \
+  && npx prisma generate --schema packages/database/prisma/schema.prisma \
+  && npm run build --workspace=@kadamedu/api
+
+FROM node:22-bookworm-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY --from=build /app /app
+RUN mkdir -p /data/messaging /data/uploads
+EXPOSE 4000
+CMD ["node", "apps/api/dist/main.js"]

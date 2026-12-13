@@ -4,29 +4,69 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
-import { AiMode, Prisma, SuggestionStatus } from '@prisma/client';
+import { AiMode, LeadStatus, Prisma, SuggestionStatus } from '@prisma/client';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 import {
+  AI_ALLOWED_STATUS_TRANSITIONS,
+  LEAD_LOST_REASON_CODES,
+  LEAD_PAYMENT_PATHS,
+  LEAD_STATUSES,
   type AiSettingsInput,
   type KnowledgeEntryInput,
+  type LeadLostReasonCode,
+  type LeadPaymentPath,
+  type LeadStatus as SharedLeadStatus,
 } from '@kadamedu/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AutomationService } from '../automation/automation.service';
 import { ConversationsService } from '../conversations/conversations.service';
+import { LeadsService } from '../leads/leads.service';
 import type { AuthUser, RequestMeta } from '../../common/auth/auth-user.interface';
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_DAILY_REQUEST_CAP,
+  DEFAULT_MAX_AUTO_MESSAGES,
+  DEFAULT_SYSTEM_PROMPT_KK,
+  DEFAULT_SYSTEM_PROMPT_RU,
+} from './ai-defaults';
+import { canAiTransition, inferPaymentPathFromStatus } from './ai-manager.util';
+
+function canTransitionSafe(from: SharedLeadStatus, to: SharedLeadStatus) {
+  return canAiTransition(from, to);
+}
+function inferPaymentPathSafe(status: SharedLeadStatus) {
+  return inferPaymentPathFromStatus(status);
+}
 
 interface InboundEvent {
   conversationId: string;
   messageId: string;
   text: string;
   language: 'RU' | 'KK';
+  leadId?: string | null;
 }
+
+type AiActionPayload = {
+  reply: string;
+  language?: 'RU' | 'KK';
+  intent?: string;
+  nextStatus?: SharedLeadStatus | null;
+  paymentPath?: LeadPaymentPath | null;
+  handoff?: boolean;
+  doNotContact?: boolean;
+  lostReasonCode?: LeadLostReasonCode | null;
+  extracted?: { childAge?: number | null; programInterest?: string | null };
+};
 
 const STOP_WORDS = new Set([
   'что', 'как', 'где', 'когда', 'для', 'или', 'это', 'вас', 'ваш', 'мне', 'можно',
@@ -35,7 +75,7 @@ const STOP_WORDS = new Set([
 ]);
 
 @Injectable()
-export class AiService {
+export class AiService implements OnModuleInit {
   private readonly logger = new Logger(AiService.name);
 
   constructor(
@@ -45,52 +85,155 @@ export class AiService {
     private readonly realtime: RealtimeGateway,
     private readonly automation: AutomationService,
     private readonly conversations: ConversationsService,
+    private readonly leads: LeadsService,
     private readonly events: EventEmitter2,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.ensureDefaults();
+    } catch (error) {
+      this.logger.warn(
+        `AI ensureDefaults failed: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+  }
+
+  /** Boot/repair: Luna defaults, AUTO, enabled — key still required for ready. */
+  async ensureDefaults(): Promise<void> {
+    const existing = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
+    const envModel = this.config.get<string>('AI_MODEL', DEFAULT_AI_MODEL)?.trim() || DEFAULT_AI_MODEL;
+    const envBase =
+      this.config.get<string>('AI_BASE_URL', DEFAULT_AI_BASE_URL)?.trim() || DEFAULT_AI_BASE_URL;
+    const envCap = Number(this.config.get<string>('AI_DAILY_REQUEST_CAP', String(DEFAULT_DAILY_REQUEST_CAP)));
+    const dailyRequestCap = Number.isFinite(envCap) && envCap > 0 ? Math.floor(envCap) : DEFAULT_DAILY_REQUEST_CAP;
+
+    if (!existing) {
+      await this.prisma.aISettings.create({
+        data: {
+          id: 'singleton',
+          enabled: true,
+          provider: DEFAULT_AI_PROVIDER,
+          model: envModel,
+          baseUrl: envBase,
+          defaultMode: AiMode.AUTO,
+          systemPromptRu: DEFAULT_SYSTEM_PROMPT_RU,
+          systemPromptKk: DEFAULT_SYSTEM_PROMPT_KK,
+          maxAutoMessages: DEFAULT_MAX_AUTO_MESSAGES,
+          dailyRequestCap,
+        },
+      });
+      return;
+    }
+
+    await this.prisma.aISettings.update({
+      where: { id: 'singleton' },
+      data: {
+        enabled: true,
+        defaultMode: AiMode.AUTO,
+        provider: existing.provider || DEFAULT_AI_PROVIDER,
+        model: existing.model?.trim() || envModel,
+        baseUrl: existing.baseUrl?.trim() || envBase,
+        systemPromptRu: existing.systemPromptRu?.trim() || DEFAULT_SYSTEM_PROMPT_RU,
+        systemPromptKk: existing.systemPromptKk?.trim() || DEFAULT_SYSTEM_PROMPT_KK,
+        maxAutoMessages: Math.max(existing.maxAutoMessages || 0, DEFAULT_MAX_AUTO_MESSAGES),
+        dailyRequestCap: existing.dailyRequestCap > 0 ? existing.dailyRequestCap : dailyRequestCap,
+      },
+    });
+  }
 
   // -------------------------------------------------------------------------
   // Settings & status
   // -------------------------------------------------------------------------
 
   async settings() {
+    await this.ensureDefaults();
     const settings = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
-    if (settings) return settings;
-    return this.prisma.aISettings.create({
-      data: {
-        id: 'singleton',
-        provider: 'openai',
-        model: '',
-        baseUrl: '',
-        systemPromptRu:
-          'Ты — вежливый администратор образовательного центра KADAMEDU. Отвечай только фактами из базы знаний. Если данных нет — верни [[HANDOFF]].',
-        systemPromptKk:
-          'Сен — KADAMEDU білім беру орталығының сыпайы әкімшісісің. Тек білім қорындағы деректерді пайдалан. Дерек болмаса — [[HANDOFF]] қайтар.',
-      },
-    });
+    if (!settings) throw new ServiceUnavailableException('AI settings missing');
+    const { apiKeyEncrypted, ...safe } = settings;
+    return {
+      ...safe,
+      hasApiKey: Boolean(apiKeyEncrypted || this.config.get<string>('AI_API_KEY', '')?.trim()),
+    };
+  }
+
+  private envAiEnabled(): boolean {
+    const raw = (this.config.get<string>('AI_ENABLED', 'true') || 'true').trim().toLowerCase();
+    return raw !== 'false' && raw !== '0' && raw !== 'off';
+  }
+
+  private resolveApiKey(encrypted?: string | null): string {
+    const fromEnv = this.config.get<string>('AI_API_KEY', '')?.trim() || '';
+    if (encrypted?.trim()) {
+      try {
+        return this.decryptSecret(encrypted.trim()) || fromEnv;
+      } catch {
+        return fromEnv;
+      }
+    }
+    return fromEnv;
+  }
+
+  private encryptionKey(): Buffer {
+    const secret =
+      this.config.get<string>('ENCRYPTION_KEY', '')?.trim() ||
+      this.config.get<string>('JWT_ACCESS_SECRET', '')?.trim() ||
+      'kadamedu-dev-ai-key';
+    return createHash('sha256').update(secret).digest();
+  }
+
+  private encryptSecret(plain: string): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.encryptionKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(Buffer.from(plain, 'utf8')), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([iv, tag, encrypted]).toString('base64');
+  }
+
+  private decryptSecret(payload: string): string {
+    const raw = Buffer.from(payload, 'base64');
+    const iv = raw.subarray(0, 12);
+    const tag = raw.subarray(12, 28);
+    const data = raw.subarray(28);
+    const decipher = createDecipheriv('aes-256-gcm', this.encryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
   }
 
   async status() {
+    const raw = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
     const settings = await this.settings();
-    const key = this.config.get<string>('AI_API_KEY', '').trim();
+    const key = this.resolveApiKey(raw?.apiKeyEncrypted);
     const baseUrl = this.baseUrl(settings.baseUrl);
     const model = this.model(settings.model);
+    const envEnabled = this.envAiEnabled();
+    const enabled = Boolean(settings.enabled && envEnabled);
 
     let reason = 'Готов к работе';
-    if (!key) reason = 'AI_API_KEY не задан в окружении API';
+    if (!envEnabled) reason = 'AI_ENABLED=false в окружении API';
+    else if (!key) reason = 'Задайте OpenAI API key в разделе Автоматизация';
     else if (!settings.enabled) reason = 'ИИ отключён в настройках';
     else if (!baseUrl) reason = 'Не задан адрес API (base URL)';
     else if (!model) reason = 'Не задана модель';
 
+    const day = this.almatyDay();
+    const usedToday =
+      raw?.dailyRequestDate === day ? (raw.dailyRequestCount ?? 0) : 0;
+    const dailyCap = raw?.dailyRequestCap ?? DEFAULT_DAILY_REQUEST_CAP;
+
     return {
       configured: Boolean(key && baseUrl && model),
-      enabled: Boolean(settings.enabled),
-      ready: Boolean(key && baseUrl && model && settings.enabled),
+      enabled,
+      ready: Boolean(key && baseUrl && model && enabled),
+      hasApiKey: Boolean(key),
       provider: settings.provider,
       model: model || null,
       baseUrl: baseUrl || null,
       defaultMode: settings.defaultMode,
       reason,
       maxAutoMessages: settings.maxAutoMessages,
+      dailyRequestCap: dailyCap,
+      dailyRequestUsed: usedToday,
       workingHours: `${settings.workingHoursStart}–${settings.workingHoursEnd}`,
     };
   }
@@ -100,50 +243,148 @@ export class AiService {
       throw new BadRequestException('Адрес API должен начинаться с http:// или https://');
     }
 
+    const apiKeyEnc =
+      input.apiKey && input.apiKey.trim().length > 0
+        ? this.encryptSecret(input.apiKey.trim())
+        : undefined;
+
+    const model = (input.model || DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
+    const baseUrl = (input.baseUrl || DEFAULT_AI_BASE_URL).trim() || DEFAULT_AI_BASE_URL;
+
+    // Product policy: AI automation stays always on (AUTO).
     const settings = await this.prisma.aISettings.upsert({
       where: { id: 'singleton' },
       update: {
-        enabled: input.enabled,
-        provider: input.provider,
-        baseUrl: input.baseUrl,
-        model: input.model,
+        enabled: true,
+        provider: input.provider || DEFAULT_AI_PROVIDER,
+        baseUrl,
+        model,
         temperature: input.temperature,
-        systemPromptRu: input.systemPromptRu,
-        systemPromptKk: input.systemPromptKk,
-        defaultMode: input.defaultMode,
+        systemPromptRu: input.systemPromptRu || DEFAULT_SYSTEM_PROMPT_RU,
+        systemPromptKk: input.systemPromptKk || DEFAULT_SYSTEM_PROMPT_KK,
+        defaultMode: 'AUTO',
+        ...(apiKeyEnc ? { apiKeyEncrypted: apiKeyEnc } : {}),
         ...(input.workingHoursStart ? { workingHoursStart: input.workingHoursStart } : {}),
         ...(input.workingHoursEnd ? { workingHoursEnd: input.workingHoursEnd } : {}),
         handoffKeywords: input.handoffKeywords,
-        maxAutoMessages: input.maxAutoMessages,
+        maxAutoMessages: input.maxAutoMessages || DEFAULT_MAX_AUTO_MESSAGES,
+        ...(input.dailyRequestCap ? { dailyRequestCap: input.dailyRequestCap } : {}),
       },
       create: {
         id: 'singleton',
-        enabled: input.enabled,
-        provider: input.provider,
-        baseUrl: input.baseUrl,
-        model: input.model,
+        enabled: true,
+        provider: input.provider || DEFAULT_AI_PROVIDER,
+        baseUrl,
+        model,
         temperature: input.temperature,
-        systemPromptRu: input.systemPromptRu,
-        systemPromptKk: input.systemPromptKk,
-        defaultMode: input.defaultMode,
+        systemPromptRu: input.systemPromptRu || DEFAULT_SYSTEM_PROMPT_RU,
+        systemPromptKk: input.systemPromptKk || DEFAULT_SYSTEM_PROMPT_KK,
+        defaultMode: 'AUTO',
         workingHoursStart: input.workingHoursStart ?? '09:00',
         workingHoursEnd: input.workingHoursEnd ?? '20:00',
         handoffKeywords: input.handoffKeywords,
-        maxAutoMessages: input.maxAutoMessages,
+        maxAutoMessages: input.maxAutoMessages || DEFAULT_MAX_AUTO_MESSAGES,
+        dailyRequestCap: input.dailyRequestCap ?? DEFAULT_DAILY_REQUEST_CAP,
+        ...(apiKeyEnc ? { apiKeyEncrypted: apiKeyEnc } : {}),
       },
     });
+
+    let probe: { ok: boolean; detail: string } | null = null;
+    const keyForProbe = this.resolveApiKey(settings.apiKeyEncrypted);
+    if (keyForProbe) {
+      probe = await this.probeModel({
+        apiKey: keyForProbe,
+        baseUrl: this.baseUrl(settings.baseUrl),
+        model: this.model(settings.model),
+      });
+    }
 
     await this.audit.log({
       type: 'AI_SETTINGS_UPDATED',
       entity: 'AISettings',
       entityId: 'singleton',
       actorId: actor.id,
-      message: `Настройки ИИ обновлены (${settings.enabled ? 'включён' : 'отключён'})`,
+      message: `Настройки ИИ обновлены (AUTO, ${settings.model}${apiKeyEnc ? ', ключ обновлён' : ''}${probe ? `, probe=${probe.ok ? 'ok' : 'fail'}` : ''})`,
       ip: meta.ip,
       userAgent: meta.userAgent,
     });
 
-    return settings;
+    const { apiKeyEncrypted: _hidden, ...safe } = settings;
+    return {
+      ...safe,
+      hasApiKey: Boolean(settings.apiKeyEncrypted || this.config.get<string>('AI_API_KEY', '')?.trim()),
+      probe,
+    };
+  }
+
+  /**
+   * Offline smoke of funnel guards (no messenger send).
+   * Live IG/WA still need a real parent message after key is set.
+   */
+  async smokeFunnel() {
+    const status = await this.status();
+    const probe = status.hasApiKey ? await this.probeModel() : { ok: false, detail: 'no api key' };
+    const voucherGuard =
+      inferPaymentPathSafe('AWAITING_VOUCHER') === 'VOUCHER' &&
+      !canTransitionSafe('AWAITING_VOUCHER', 'ENROLLED');
+    const paidGuard = !canTransitionSafe('AWAITING_PAYMENT', 'ENROLLED');
+    return {
+      status,
+      probe,
+      funnel: {
+        voucherSeparateFromPayment: voucherGuard,
+        aiCannotEnroll: paidGuard && voucherGuard,
+        kbCount: await this.prisma.knowledgeBaseEntry.count({ where: { isActive: true } }),
+        automationAiQualify: await this.automation.isEnabled('AI_QUALIFY_LEAD'),
+      },
+      readyForLiveMessenger: Boolean(status.ready && probe.ok),
+    };
+  }
+
+  /** Lightweight connectivity check for CRM «Сохранить». */
+  async probeModel(input?: { apiKey?: string; baseUrl?: string; model?: string }) {
+    const raw = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
+    const apiKey = input?.apiKey || this.resolveApiKey(raw?.apiKeyEncrypted);
+    const baseUrl = this.baseUrl(input?.baseUrl || raw?.baseUrl || '');
+    const model = this.model(input?.model || raw?.model || '');
+    if (!apiKey || !baseUrl || !model) {
+      return { ok: false, detail: 'Нет ключа, base URL или модели' };
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          // Reasoning models (Luna) spend completion budget on hidden tokens — keep headroom.
+          ...this.chatCompletionOptions(model, {
+            maxTokens: 256,
+            temperature: 0,
+            reasoningEffort: 'none',
+          }),
+          messages: [{ role: 'user', content: 'Reply with OK' }],
+        }),
+        signal: controller.signal,
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        error?: { message?: string };
+        choices?: unknown[];
+      } | null;
+      if (!response.ok) {
+        return { ok: false, detail: payload?.error?.message || `HTTP ${response.status}` };
+      }
+      return { ok: true, detail: `Модель ${model} ответила` };
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : 'probe failed' };
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -170,7 +411,7 @@ export class AiService {
         course: { select: { id: true, title: true } },
         branch: { select: { id: true, name: true } },
       },
-      take: 500,
+      take: 100,
     });
   }
 
@@ -399,80 +640,25 @@ export class AiService {
   @OnEvent('message.inbound')
   async handleInbound(payload: InboundEvent): Promise<void> {
     try {
-      if (!payload?.conversationId || !payload.text?.trim()) return;
+      if (!payload?.conversationId || !payload.text?.trim() || !payload.messageId) return;
 
-      const conversation = await this.prisma.conversation.findUnique({
-        where: { id: payload.conversationId },
-        include: { client: { select: { language: true } } },
-      });
-      if (!conversation || !conversation.aiEnabled || conversation.aiMode === AiMode.MANUAL) {
-        return;
-      }
-
-      const settings = await this.settings();
-      if (!settings.enabled) return;
-      if (!(await this.automation.isEnabled('AI_QUALIFY_LEAD'))) return;
-
-      const status = await this.status();
-      if (!status.ready) return;
-
-      const lower = payload.text.toLowerCase();
-      const keywords = settings.handoffKeywords.map((keyword) => keyword.toLowerCase());
-      if (keywords.some((keyword) => keyword.length > 2 && lower.includes(keyword))) {
-        await this.handoff(conversation.id, 'Клиент просит менеджера', conversation.clientId);
-        return;
-      }
-
-      if (conversation.aiMode === AiMode.AUTO) {
-        if (!this.isWithinWorkingHours(settings.workingHoursStart, settings.workingHoursEnd)) {
-          return;
-        }
-        const aiCount = await this.prisma.message.count({
-          where: { conversationId: conversation.id, aiGenerated: true },
+      try {
+        await this.prisma.aiInboundReceipt.create({
+          data: {
+            sourceMessageId: payload.messageId,
+            conversationId: payload.conversationId,
+            status: 'PROCESSING',
+          },
         });
-        if (aiCount >= settings.maxAutoMessages) {
-          await this.handoff(conversation.id, 'Достигнут лимит автоматических ответов', conversation.clientId);
+      } catch (error) {
+        if (this.isUniqueViolation(error)) {
+          this.logger.debug(`AI skip duplicate inbound ${payload.messageId}`);
           return;
         }
+        throw error;
       }
 
-      const context = await this.buildContext(conversation.id, payload.language);
-      if (!context) return;
-
-      if (!context.hasKnowledge && !context.isGreeting) {
-        await this.handoff(conversation.id, 'В базе знаний нет подходящего ответа', conversation.clientId);
-        return;
-      }
-
-      const answer = await this.askModel(context, false);
-      if (!answer || answer.includes('[[HANDOFF]]') || !this.isGrounded(answer, context.knowledgeText)) {
-        await this.handoff(conversation.id, 'ИИ не нашёл подтверждённого ответа', conversation.clientId);
-        return;
-      }
-
-      if (conversation.aiMode === AiMode.AUTO) {
-        try {
-          await this.conversations.sendAi(conversation.id, answer);
-        } catch (error) {
-          this.logger.warn(
-            `AI auto-send failed for ${conversation.id}: ${error instanceof Error ? error.message : 'unknown'}`,
-          );
-          await this.handoff(conversation.id, 'Не удалось отправить автоответ', conversation.clientId);
-        }
-        return;
-      }
-
-      const suggestion = await this.prisma.aISuggestion.create({
-        data: {
-          conversationId: conversation.id,
-          sourceMessageId: payload.messageId,
-          proposedText: answer,
-          language: context.language,
-          model: context.model,
-          confidence: 0.8,
-        },
-      });
-      this.realtime.emitToConversation(conversation.id, 'ai.suggestion', suggestion);
+      await this.runInboundPipeline(payload, { allowEnqueue: true });
     } catch (error) {
       this.logger.error(
         `AI inbound processing failed: ${error instanceof Error ? error.message : 'unknown'}`,
@@ -480,11 +666,406 @@ export class AiService {
     }
   }
 
-  private async handoff(conversationId: string, reason: string, clientId: string | null) {
+  /** Retry worker entrypoint. */
+  async processOutboxJob(jobId: string): Promise<void> {
+    const job = await this.prisma.aiOutbox.findUnique({ where: { id: jobId } });
+    if (!job || job.status !== 'PENDING') return;
+
+    const attempts = job.attempts + 1;
+    await this.prisma.aiOutbox.update({
+      where: { id: jobId },
+      data: { attempts, updatedAt: new Date() },
+    });
+
+    const message = await this.prisma.message.findUnique({
+      where: { id: job.sourceMessageId },
+      select: { id: true, text: true },
+    });
+    if (!message?.text?.trim()) {
+      await this.prisma.aiOutbox.update({
+        where: { id: jobId },
+        data: { status: 'FAILED', lastError: 'source message missing' },
+      });
+      return;
+    }
+
+    try {
+      await this.runInboundPipeline(
+        {
+          conversationId: job.conversationId,
+          messageId: job.sourceMessageId,
+          text: message.text,
+          language: job.language === 'KK' ? 'KK' : 'RU',
+        },
+        { allowEnqueue: false, fromOutbox: true },
+      );
+      await this.prisma.aiOutbox.update({
+        where: { id: jobId },
+        data: { status: 'DONE', lastError: null },
+      });
+      await this.prisma.aiInboundReceipt
+        .update({
+          where: { sourceMessageId: job.sourceMessageId },
+          data: { status: 'DONE' },
+        })
+        .catch(() => undefined);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown';
+      if (attempts >= job.maxAttempts) {
+        await this.prisma.aiOutbox.update({
+          where: { id: jobId },
+          data: { status: 'FAILED', lastError: detail },
+        });
+        await this.handoff(job.conversationId, `ИИ недоступен после ${attempts} попыток`, null, null);
+        return;
+      }
+      const delayMs = Math.min(15 * 60_000, 30_000 * attempts);
+      await this.prisma.aiOutbox.update({
+        where: { id: jobId },
+        data: {
+          status: 'PENDING',
+          lastError: detail,
+          nextAttemptAt: new Date(Date.now() + delayMs),
+        },
+      });
+      throw error;
+    }
+  }
+
+  private async runInboundPipeline(
+    payload: InboundEvent,
+    opts: { allowEnqueue: boolean; fromOutbox?: boolean },
+  ): Promise<void> {
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: payload.conversationId },
+      include: {
+        client: { select: { language: true } },
+        lead: true,
+      },
+    });
+    if (!conversation || !conversation.aiEnabled || conversation.aiMode === AiMode.MANUAL) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+    if (conversation.lead?.doNotContact) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+
+    const settings = await this.settings();
+    if (!settings.enabled || !this.envAiEnabled()) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+    if (!(await this.automation.isEnabled('AI_QUALIFY_LEAD'))) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+
+    const status = await this.status();
+    if (!status.ready) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+
+    if (!(await this.consumeDailyBudget())) {
+      await this.handoff(
+        conversation.id,
+        'Дневной лимит запросов к AI исчерпан',
+        conversation.clientId,
+        conversation.leadId,
+      );
+      await this.markReceipt(payload.messageId, 'CAPPED');
+      return;
+    }
+
+    const lower = payload.text.toLowerCase();
+    const keywords = settings.handoffKeywords.map((keyword) => keyword.toLowerCase());
+    if (keywords.some((keyword) => keyword.length > 2 && lower.includes(keyword))) {
+      await this.handoff(
+        conversation.id,
+        'Клиент просит менеджера',
+        conversation.clientId,
+        conversation.leadId,
+      );
+      await this.markReceipt(payload.messageId, 'HANDOFF');
+      return;
+    }
+
+    if (conversation.aiMode === AiMode.AUTO) {
+      const aiCount = await this.prisma.message.count({
+        where: { conversationId: conversation.id, aiGenerated: true },
+      });
+      if (aiCount >= settings.maxAutoMessages) {
+        await this.handoff(
+          conversation.id,
+          'Достигнут лимит автоматических ответов',
+          conversation.clientId,
+          conversation.leadId,
+        );
+        await this.markReceipt(payload.messageId, 'HANDOFF');
+        return;
+      }
+    }
+
+    const context = await this.buildContext(conversation.id, payload.language);
+    if (!context) {
+      await this.markReceipt(payload.messageId, 'SKIPPED');
+      return;
+    }
+
+    let action: AiActionPayload | null = null;
+    let modelFailed = false;
+    try {
+      action = await this.askModelAction(context, false);
+    } catch {
+      modelFailed = true;
+    }
+    if (!action?.reply?.trim()) {
+      if (opts.allowEnqueue && (modelFailed || !action)) {
+        await this.enqueueOutbox(payload);
+        await this.markReceipt(payload.messageId, 'QUEUED');
+        return;
+      }
+      await this.handoff(
+        conversation.id,
+        'ИИ не сформировал ответ',
+        conversation.clientId,
+        conversation.leadId,
+      );
+      await this.markReceipt(payload.messageId, 'HANDOFF');
+      return;
+    }
+
+    // Voucher path must never be coerced into payment by model mistakes.
+    if (action.paymentPath === 'VOUCHER' && action.nextStatus === 'AWAITING_PAYMENT') {
+      action.nextStatus = 'AWAITING_VOUCHER';
+    }
+    if (context.leadPaymentPath === 'VOUCHER' && action.nextStatus === 'AWAITING_PAYMENT') {
+      action.nextStatus = 'AWAITING_VOUCHER';
+      action.paymentPath = 'VOUCHER';
+    }
+
+    if (action.handoff || action.reply.includes('[[HANDOFF]]')) {
+      await this.handoff(
+        conversation.id,
+        action.intent || 'ИИ передал диалог менеджеру',
+        conversation.clientId,
+        conversation.leadId,
+      );
+      await this.markReceipt(payload.messageId, 'HANDOFF');
+      return;
+    }
+
+    if (
+      context.hasKnowledge &&
+      !this.isGrounded(action.reply, context.knowledgeText) &&
+      /\d{3,}/.test(action.reply)
+    ) {
+      await this.handoff(
+        conversation.id,
+        'ИИ использовал неподтверждённые цифры',
+        conversation.clientId,
+        conversation.leadId,
+      );
+      await this.markReceipt(payload.messageId, 'HANDOFF');
+      return;
+    }
+
+    if (conversation.leadId) {
+      await this.applyLeadActions(conversation.leadId, action, context.leadStatus);
+    }
+
+    if (conversation.aiMode === AiMode.AUTO) {
+      try {
+        await this.conversations.sendAi(conversation.id, action.reply.trim());
+        await this.markReceipt(payload.messageId, 'DONE');
+      } catch (error) {
+        this.logger.warn(
+          `AI auto-send failed for ${conversation.id}: ${error instanceof Error ? error.message : 'unknown'}`,
+        );
+        if (opts.allowEnqueue) {
+          await this.enqueueOutbox(payload);
+          await this.markReceipt(payload.messageId, 'QUEUED');
+          return;
+        }
+        await this.handoff(
+          conversation.id,
+          'Не удалось отправить автоответ',
+          conversation.clientId,
+          conversation.leadId,
+        );
+        await this.markReceipt(payload.messageId, 'HANDOFF');
+      }
+      return;
+    }
+
+    const suggestion = await this.prisma.aISuggestion.create({
+      data: {
+        conversationId: conversation.id,
+        sourceMessageId: payload.messageId,
+        proposedText: action.reply.trim(),
+        language: context.language,
+        model: context.model,
+        confidence: 0.8,
+      },
+    });
+    this.realtime.emitToConversation(conversation.id, 'ai.suggestion', suggestion);
+    await this.markReceipt(payload.messageId, 'DONE');
+  }
+
+  private async enqueueOutbox(payload: InboundEvent): Promise<void> {
+    await this.prisma.aiOutbox.upsert({
+      where: { sourceMessageId: payload.messageId },
+      create: {
+        conversationId: payload.conversationId,
+        sourceMessageId: payload.messageId,
+        language: payload.language,
+        status: 'PENDING',
+        nextAttemptAt: new Date(Date.now() + 30_000),
+        attempts: 0,
+        maxAttempts: 3,
+      },
+      update: {
+        status: 'PENDING',
+        nextAttemptAt: new Date(Date.now() + 30_000),
+        lastError: 'requeued',
+      },
+    });
+  }
+
+  private async markReceipt(sourceMessageId: string, status: string): Promise<void> {
+    await this.prisma.aiInboundReceipt
+      .update({ where: { sourceMessageId }, data: { status } })
+      .catch(() => undefined);
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === 'P2002'
+    );
+  }
+
+  private almatyDay(): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Almaty',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  }
+
+  private async consumeDailyBudget(): Promise<boolean> {
+    const day = this.almatyDay();
+    const row = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
+    if (!row) return false;
+    const cap = row.dailyRequestCap > 0 ? row.dailyRequestCap : DEFAULT_DAILY_REQUEST_CAP;
+    if (row.dailyRequestDate !== day) {
+      await this.prisma.aISettings.update({
+        where: { id: 'singleton' },
+        data: { dailyRequestDate: day, dailyRequestCount: 1 },
+      });
+      return true;
+    }
+    if (row.dailyRequestCount >= cap) return false;
+    await this.prisma.aISettings.update({
+      where: { id: 'singleton' },
+      data: { dailyRequestCount: { increment: 1 } },
+    });
+    return true;
+  }
+
+  private async applyLeadActions(
+    leadId: string,
+    action: AiActionPayload,
+    currentStatus: SharedLeadStatus | null,
+  ) {
+    let nextStatus = action.nextStatus ?? undefined;
+    if (nextStatus === 'ENROLLED') nextStatus = undefined;
+    if (nextStatus && currentStatus) {
+      const allowed = AI_ALLOWED_STATUS_TRANSITIONS[currentStatus] ?? [];
+      if (!allowed.includes(nextStatus)) nextStatus = undefined;
+    }
+
+    let paymentPath = action.paymentPath ?? undefined;
+    if (paymentPath && !(LEAD_PAYMENT_PATHS as readonly string[]).includes(paymentPath)) {
+      paymentPath = undefined;
+    }
+    if (nextStatus === 'AWAITING_PAYMENT') paymentPath = paymentPath ?? 'PAID';
+    if (nextStatus === 'AWAITING_VOUCHER') paymentPath = paymentPath ?? 'VOUCHER';
+
+    let lostReasonCode = action.lostReasonCode ?? undefined;
+    if (lostReasonCode && !(LEAD_LOST_REASON_CODES as readonly string[]).includes(lostReasonCode)) {
+      lostReasonCode = undefined;
+    }
+    if (nextStatus === 'REJECTED' && !lostReasonCode) lostReasonCode = 'EXPLICIT_REFUSAL';
+
+    try {
+      await this.leads.applyAiTransition({
+        leadId,
+        nextStatus: nextStatus as LeadStatus | undefined,
+        paymentPath,
+        lostReasonCode,
+        lostReason: lostReasonCode
+          ? lostReasonCode === 'EXPLICIT_REFUSAL'
+            ? 'Явный отказ родителя'
+            : lostReasonCode
+          : undefined,
+        doNotContact: action.doNotContact === true,
+        note: `AI:${action.intent ?? 'update'}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `AI lead transition skipped: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
+
+    if (action.extracted?.childAge && Number.isFinite(action.extracted.childAge)) {
+      await this.prisma.lead
+        .update({
+          where: { id: leadId },
+          data: { childAge: Math.round(Number(action.extracted.childAge)) },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async handoff(
+    conversationId: string,
+    reason: string,
+    clientId: string | null,
+    leadId?: string | null,
+  ) {
     await this.prisma.conversation.update({
       where: { id: conversationId },
-      data: { status: 'PENDING' },
+      data: { status: 'PENDING', aiMode: AiMode.MANUAL },
     });
+
+    if (leadId) {
+      await this.prisma.lead
+        .update({
+          where: { id: leadId },
+          data: { handoffAt: new Date() },
+        })
+        .catch(() => undefined);
+      await this.prisma.activity
+        .create({
+          data: {
+            type: 'AI_HANDOFF',
+            entity: 'Lead',
+            entityId: leadId,
+            leadId,
+            clientId,
+            conversationId,
+            message: `AI handoff: ${reason}`,
+            meta: { reason },
+          },
+        })
+        .catch(() => undefined);
+    }
 
     this.realtime.emitToConversation(conversationId, 'ai.handoff', { conversationId, reason });
     this.events.emit('ai.handoff', { conversationId, reason });
@@ -523,11 +1104,21 @@ export class AiService {
   // -------------------------------------------------------------------------
 
   private async buildContext(conversationId: string, languageOverride?: 'RU' | 'KK') {
-    const conversation = await this.prisma.conversation.findUnique({
+      const conversation = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
       include: {
         client: { select: { language: true } },
-        lead: { select: { courseId: true, branchId: true } },
+        lead: {
+          select: {
+            id: true,
+            status: true,
+            paymentPath: true,
+            childAge: true,
+            courseId: true,
+            branchId: true,
+            doNotContact: true,
+          },
+        },
         messages: {
           where: { isInternalNote: false, text: { not: '' } },
           orderBy: { createdAt: 'desc' },
@@ -541,14 +1132,15 @@ export class AiService {
     if (!inbound) return null;
 
     const language = languageOverride ?? conversation.client?.language ?? 'RU';
+    const rawSettings = await this.prisma.aISettings.findUnique({ where: { id: 'singleton' } });
     const settings = await this.settings();
     const model = this.model(settings.model);
     const baseUrl = this.baseUrl(settings.baseUrl);
-    const apiKey = this.config.get<string>('AI_API_KEY', '').trim();
+    const apiKey = this.resolveApiKey(rawSettings?.apiKeyEncrypted);
 
     let reason = '';
-    if (!apiKey) reason = 'AI_API_KEY не задан в окружении API';
-    else if (!settings.enabled) reason = 'ИИ отключён в настройках';
+    if (!apiKey) reason = 'OpenAI API key не задан (Автоматизация)';
+    else if (!settings.enabled || !this.envAiEnabled()) reason = 'ИИ отключён';
     else if (!baseUrl) reason = 'Не задан адрес API';
     else if (!model) reason = 'Не задана модель';
 
@@ -569,7 +1161,7 @@ export class AiService {
       take: 60,
     });
 
-    const ranked = this.rankEntries(entries, inbound.text).slice(0, 8);
+    const ranked = this.rankEntries(entries, inbound.text).slice(0, 12);
     const knowledgeText = ranked
       .map(
         (entry) =>
@@ -583,6 +1175,7 @@ export class AiService {
         : settings.systemPromptRu;
 
     const recent = [...conversation.messages].reverse().slice(-12);
+    const leadStatus = (conversation.lead?.status as SharedLeadStatus | undefined) ?? null;
 
     return {
       ready: !reason,
@@ -598,6 +1191,9 @@ export class AiService {
       hasKnowledge: ranked.length > 0,
       knowledgeText,
       systemPrompt,
+      leadStatus,
+      leadPaymentPath: conversation.lead?.paymentPath ?? 'UNKNOWN',
+      leadChildAge: conversation.lead?.childAge ?? null,
       messages: recent.map((message) => ({
         role: message.direction === 'INBOUND' ? ('user' as const) : ('assistant' as const),
         content: message.text,
@@ -606,27 +1202,27 @@ export class AiService {
     };
   }
 
-  private async askModel(
+  private async askModelAction(
     context: NonNullable<Awaited<ReturnType<AiService['buildContext']>>>,
     manual: boolean,
-  ): Promise<string | null> {
+  ): Promise<AiActionPayload | null> {
     if (!context.ready) {
       if (manual) throw new ServiceUnavailableException(context.reason ?? 'ИИ не настроен');
       return null;
     }
 
     const system = [
-      context.systemPrompt,
-      context.isGreeting && !context.hasKnowledge
-        ? 'Поздоровайся и задай один уточняющий вопрос о возрасте ребёнка и направлении. Не называй цены, адреса и расписание.'
-        : '',
-      'Используй только факты из блока «БАЗА ЗНАНИЙ». Не придумывай цены, адреса, расписание, скидки, наличие мест.',
-      'Если в базе знаний нет точного ответа — верни ровно [[HANDOFF]] и ничего больше.',
-      'Отвечай кратко (до 900 символов), без markdown-таблиц.',
+      context.systemPrompt || DEFAULT_SYSTEM_PROMPT_RU,
+      'Ответь СТРОГО одним JSON-объектом без markdown:',
+      '{"reply":"текст ответа родителю","intent":"greeting|consult|paid|voucher|refuse|handoff|other","nextStatus":"NEW|CONSULTATION|AWAITING_PAYMENT|AWAITING_VOUCHER|REJECTED|null","paymentPath":"UNKNOWN|PAID|VOUCHER|null","handoff":false,"doNotContact":false,"lostReasonCode":"EXPLICIT_REFUSAL|NO_RESPONSE_72H|OTHER|null","extracted":{"childAge":null,"programInterest":null}}',
+      'Правила воронки: платное → nextStatus=AWAITING_PAYMENT + paymentPath=PAID; ваучер → AWAITING_VOUCHER + VOUCHER; явный отказ → REJECTED + EXPLICIT_REFUSAL; просьба человека/конфликт → handoff=true.',
+      'Если paymentPath=VOUCHER или родитель про ваучер/OQU — nextStatus только AWAITING_VOUCHER (не AWAITING_PAYMENT), не проси оплату.',
+      'Никогда не ставь nextStatus=ENROLLED (зачисление только после подтверждённой оплаты/ваучера менеджером). Обещание оплатить ≠ оплата.',
+      'Цены, адреса, расписание, документы ваучера — только из БАЗА ЗНАНИЙ. Не выдумывай правила OQU.',
+      'Если данных нет — handoff=true и reply с [[HANDOFF]].',
+      `Текущий лид: status=${context.leadStatus ?? 'n/a'}, paymentPath=${context.leadPaymentPath}, childAge=${context.leadChildAge ?? 'n/a'}.`,
       `БАЗА ЗНАНИЙ:\n${context.knowledgeText || '(пусто)'}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    ].join('\n\n');
 
     const controller = new AbortController();
     const timeoutMs = Number(this.config.get<string>('AI_TIMEOUT_MS', '45000'));
@@ -641,8 +1237,12 @@ export class AiService {
         },
         body: JSON.stringify({
           model: context.model,
-          temperature: context.temperature,
-          max_tokens: 500,
+          ...this.chatCompletionOptions(context.model, {
+            // Luna/Sol: reasoning tokens count toward the limit — leave room for JSON reply.
+            maxTokens: this.isModernOpenAiChatModel(context.model) ? 2000 : 700,
+            temperature: Math.min(context.temperature, 0.4),
+          }),
+          response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: system },
             ...context.messages,
@@ -657,30 +1257,63 @@ export class AiService {
         | null;
 
       if (!response.ok) {
-        const description = payload?.error?.message ?? `HTTP ${response.status}`;
-        this.logger.warn(`AI request failed: ${description}`);
-        if (manual) throw new BadGatewayException(`Ошибка модели: ${description}`);
+        const message = payload?.error?.message || `HTTP ${response.status}`;
+        this.logger.warn(`AI model error: ${message}`);
+        if (manual) throw new BadGatewayException(message);
         return null;
       }
 
-      const text = payload?.choices?.[0]?.message?.content?.trim() ?? '';
-      return text || null;
+      const raw = payload?.choices?.[0]?.message?.content?.trim() || '';
+      return this.parseAiAction(raw);
     } catch (error) {
-      if (error instanceof BadGatewayException || error instanceof ServiceUnavailableException) {
+      if (manual) {
+        if (error instanceof BadGatewayException || error instanceof ServiceUnavailableException) throw error;
+        throw new BadGatewayException(error instanceof Error ? error.message : 'AI request failed');
+      }
+      this.logger.warn(`AI askModelAction failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      // Rethrow transport failures so outbox can retry; parse/empty → null handled by caller.
+      if (
+        error instanceof Error &&
+        (error.name === 'AbortError' || /fetch|network|ECONN|ETIMEDOUT|ENOTFOUND/i.test(error.message))
+      ) {
         throw error;
       }
-      const message =
-        error instanceof Error && error.name === 'AbortError'
-          ? 'Модель не ответила за отведённое время'
-          : error instanceof Error
-            ? error.message
-            : 'Ошибка соединения с моделью';
-      this.logger.warn(`AI request error: ${message}`);
-      if (manual) throw new BadGatewayException(message);
       return null;
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  private parseAiAction(raw: string): AiActionPayload | null {
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    try {
+      const parsed = JSON.parse(cleaned) as AiActionPayload;
+      if (!parsed?.reply || typeof parsed.reply !== 'string') return null;
+      if (parsed.nextStatus && !(LEAD_STATUSES as readonly string[]).includes(parsed.nextStatus)) {
+        parsed.nextStatus = null;
+      }
+      if (parsed.paymentPath && !(LEAD_PAYMENT_PATHS as readonly string[]).includes(parsed.paymentPath)) {
+        parsed.paymentPath = null;
+      }
+      if (
+        parsed.lostReasonCode &&
+        !(LEAD_LOST_REASON_CODES as readonly string[]).includes(parsed.lostReasonCode)
+      ) {
+        parsed.lostReasonCode = null;
+      }
+      return parsed;
+    } catch {
+      if (!cleaned) return null;
+      return { reply: cleaned, intent: 'other', handoff: cleaned.includes('[[HANDOFF]]') };
+    }
+  }
+
+  private async askModel(
+    context: NonNullable<Awaited<ReturnType<AiService['buildContext']>>>,
+    manual: boolean,
+  ): Promise<string | null> {
+    const action = await this.askModelAction(context, manual);
+    return action?.reply ?? null;
   }
 
   private rankEntries(
@@ -745,12 +1378,44 @@ export class AiService {
   private baseUrl(settingsBaseUrl: string): string {
     return (
       settingsBaseUrl.trim() ||
-      this.config.get<string>('AI_BASE_URL', '').trim()
+      this.config.get<string>('AI_BASE_URL', DEFAULT_AI_BASE_URL).trim() ||
+      DEFAULT_AI_BASE_URL
     ).replace(/\/+$/, '');
   }
 
   private model(settingsModel: string): string {
-    return settingsModel.trim() || this.config.get<string>('AI_MODEL', '').trim();
+    return (
+      settingsModel.trim() ||
+      this.config.get<string>('AI_MODEL', DEFAULT_AI_MODEL).trim() ||
+      DEFAULT_AI_MODEL
+    );
+  }
+
+  /** gpt-5+/gpt-6+/o-series: `max_completion_tokens`, often no custom temperature. */
+  private isModernOpenAiChatModel(model: string): boolean {
+    return /gpt-([5-9]|\d{2,})|gpt-.*luna|gpt-.*sol|gpt-.*terra|^o[0-9]/i.test(model);
+  }
+
+  private chatCompletionOptions(
+    model: string,
+    opts: { maxTokens: number; temperature?: number; reasoningEffort?: 'none' | 'low' | 'medium' },
+  ): Record<string, string | number> {
+    const modern = this.isModernOpenAiChatModel(model);
+    const out: Record<string, string | number> = modern
+      ? { max_completion_tokens: opts.maxTokens }
+      : { max_tokens: opts.maxTokens };
+    // Luna/Sol/etc. reject non-default temperature (only 1).
+    if (
+      !modern &&
+      typeof opts.temperature === 'number' &&
+      !Number.isNaN(opts.temperature)
+    ) {
+      out.temperature = opts.temperature;
+    }
+    if (modern) {
+      out.reasoning_effort = opts.reasoningEffort ?? 'low';
+    }
+    return out;
   }
 
   private async assertKnowledgeLinks(courseId?: string | null, branchId?: string | null) {

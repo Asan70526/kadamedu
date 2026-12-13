@@ -41,7 +41,7 @@ describe('instagram-oauth.util', () => {
       const url = new URL(
         buildInstagramOAuthUrl({
           appId: '1869007384451309',
-          redirectUri: 'http://localhost:4000/api/v1/messaging/instagram/callback',
+          redirectUri: 'https://api.kadamedu.site/api/v1/messaging/instagram/callback',
           state: 'legacy.state',
           mode: 'legacy',
           scopes: getLegacyScopes(),
