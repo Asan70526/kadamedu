@@ -93,7 +93,25 @@ export type ClientRow = {
   manager?: { id: string; name: string; avatarUrl?: string | null } | null;
   children: Array<{ id: string; name: string; age: number | null }>;
   _count?: { leads?: number; children?: number; students?: number };
+  /** Card fields used by «Рассылки». */
+  childName?: string | null;
+  direction?: string | null;
+  monthlyFee?: number | null;
+  broadcastOptOut?: boolean;
 };
+
+export type ClientCardUpdate = {
+  parentName?: string;
+  childName?: string | null;
+  direction?: string | null;
+  monthlyFee?: number | null;
+  language?: 'RU' | 'KK' | 'EN';
+  broadcastOptOut?: boolean;
+};
+
+export async function updateClient(token: string, id: string, value: ClientCardUpdate) {
+  return api<ClientRow>(`/clients/${id}`, { method: 'PATCH', token, body: JSON.stringify(value) });
+}
 
 export type UserRow = {
   id: string;
@@ -1193,6 +1211,8 @@ export type AiSettingsDto = {
   maxAutoMessages: number;
   dailyRequestCap?: number;
   hasApiKey?: boolean;
+  /** «Инструкция по OQU для родителей». */
+  oquParentInstructions?: string;
   probe?: { ok: boolean; detail: string } | null;
 };
 
@@ -1283,3 +1303,227 @@ export function clearToken() {
   window.localStorage.removeItem(REFRESH_KEY);
 }
 
+
+// --- «Рассылки» ---------------------------------------------------------------------------------
+
+export type CampaignKind = 'BROADCAST' | 'PAYMENT' | 'OQU';
+export type CampaignStatus = 'SCHEDULED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
+export type RecipientStatus =
+  | 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'REPLIED' | 'PAID_PENDING' | 'PAID' | 'CONFIRMED'
+  | 'MANAGER' | 'NO_RESPONSE' | 'FAILED' | 'STALE' | 'DONE' | 'REMOVED' | 'OPTED_OUT';
+
+export type RecipientDraft = {
+  phone: string;
+  parentName?: string | null;
+  childName?: string | null;
+  amount?: number | null;
+  date?: string | null;
+  clientId?: string | null;
+  optOut?: boolean;
+};
+
+export type CampaignSummary = {
+  id: string;
+  kind: CampaignKind;
+  name: string;
+  status: CampaignStatus;
+  schedule: 'NOW' | 'ONCE' | 'MONTHLY' | 'WEEKLY';
+  scheduleDay: number | null;
+  scheduleTime: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  amount: number | null;
+  dueDate: string | null;
+  month: string | null;
+  createdAt: string;
+  total: number;
+  counts: Partial<Record<RecipientStatus, number>>;
+};
+
+export type CampaignRecipient = {
+  id: string;
+  phone: string;
+  parentName: string | null;
+  childName: string | null;
+  vars: { amount?: number; date?: string } | null;
+  status: RecipientStatus;
+  attempts: number;
+  lastSentAt: string | null;
+  repliedAt: string | null;
+  completedAt: string | null;
+  completedByName: string | null;
+  error: string | null;
+  conversationId: string | null;
+  channelType: 'WHATSAPP' | 'TELEGRAM' | null;
+  aiEnabled: boolean | null;
+  lastText: string | null;
+};
+
+export type CampaignDetail = CampaignSummary & {
+  template: string;
+  link: string | null;
+  reminderIntervalHours: number;
+  maxReminders: number;
+  createdByName: string | null;
+  recipients: CampaignRecipient[];
+};
+
+export type CampaignInput = {
+  kind: CampaignKind;
+  name: string;
+  template?: string;
+  amount?: number | null;
+  dueDate?: string | null;
+  month?: string | null;
+  link?: string | null;
+  schedule: 'NOW' | 'ONCE' | 'MONTHLY' | 'WEEKLY';
+  scheduleDate?: string | null;
+  scheduleTime?: string | null;
+  scheduleDay?: number | null;
+  reminderIntervalHours?: number | null;
+  maxReminders?: number | null;
+  recipients: RecipientDraft[];
+  saveAsGroup?: string | null;
+  sourceCampaignId?: string | null;
+};
+
+export type BroadcastSettings = {
+  dailyLimit: number;
+  windowStartHour: number;
+  windowEndHour: number;
+  minDelaySeconds: number;
+  maxDelaySeconds: number;
+  reminderIntervalHours: number;
+  maxReminders: number;
+  errorStopThreshold: number;
+  consecutiveErrors: number;
+  haltedAt: string | null;
+  haltReason: string | null;
+  sentToday?: number;
+};
+
+export type BroadcastGroup = { id: string; name: string; memberCount: number; updatedAt: string };
+export type BroadcastGroupDetail = { id: string; name: string; members: RecipientDraft[] };
+export type BroadcastClient = {
+  id: string;
+  parentName: string;
+  phone: string;
+  childName: string | null;
+  direction: string | null;
+  monthlyFee: number | null;
+  language: string;
+  broadcastOptOut: boolean;
+};
+
+export async function fetchBroadcastSettings(token: string) {
+  return api<BroadcastSettings>('/broadcasts/settings', { token });
+}
+
+export async function saveBroadcastSettings(
+  token: string,
+  value: Pick<BroadcastSettings, 'dailyLimit' | 'windowStartHour' | 'windowEndHour' | 'minDelaySeconds' | 'maxDelaySeconds' | 'reminderIntervalHours' | 'maxReminders'>,
+) {
+  return api<BroadcastSettings>('/broadcasts/settings', { method: 'PUT', token, body: JSON.stringify(value) });
+}
+
+export async function resumeBroadcastSending(token: string) {
+  return api<{ ok: boolean }>('/broadcasts/settings/resume', { method: 'POST', token });
+}
+
+export async function parseRecipients(token: string, text: string) {
+  return api<{
+    valid: Array<RecipientDraft & { phone: string }>;
+    invalid: Array<{ line: string; reason: string }>;
+    duplicates: number;
+  }>('/broadcasts/parse', { method: 'POST', token, body: JSON.stringify({ text }) });
+}
+
+export async function fetchBroadcastClients(token: string, search = '') {
+  const params = new URLSearchParams();
+  if (search.trim()) params.set('search', search.trim());
+  return api<{ items: BroadcastClient[] }>(`/broadcasts/clients?${params}`, { token });
+}
+
+export async function fetchBroadcastGroups(token: string) {
+  return api<{ items: BroadcastGroup[] }>('/broadcasts/groups', { token });
+}
+
+export async function fetchBroadcastGroup(token: string, id: string) {
+  return api<BroadcastGroupDetail>(`/broadcasts/groups/${id}`, { token });
+}
+
+export async function saveBroadcastGroup(
+  token: string,
+  value: { id?: string; name: string; members: RecipientDraft[] },
+) {
+  const body = JSON.stringify({ name: value.name, members: value.members });
+  return value.id
+    ? api<{ id: string }>(`/broadcasts/groups/${value.id}`, { method: 'PUT', token, body })
+    : api<{ id: string }>('/broadcasts/groups', { method: 'POST', token, body });
+}
+
+export async function deleteBroadcastGroup(token: string, id: string) {
+  return api<{ ok: boolean }>(`/broadcasts/groups/${id}`, { method: 'DELETE', token });
+}
+
+export async function previewBroadcast(
+  token: string,
+  value: {
+    kind: CampaignKind;
+    template?: string;
+    amount?: number | null;
+    dueDate?: string | null;
+    month?: string | null;
+    link?: string | null;
+    language?: 'RU' | 'KK';
+    recipient?: RecipientDraft;
+  },
+) {
+  return api<{ text: string }>('/broadcasts/preview', { method: 'POST', token, body: JSON.stringify(value) });
+}
+
+export async function fetchCampaigns(token: string) {
+  return api<{ items: CampaignSummary[] }>('/broadcasts/campaigns', { token });
+}
+
+export async function fetchCampaign(token: string, id: string) {
+  return api<CampaignDetail>(`/broadcasts/campaigns/${id}`, { token });
+}
+
+export async function createCampaign(token: string, value: CampaignInput) {
+  return api<{ id: string; recipients: number; invalid: number; nextRunAt: string | null }>(
+    '/broadcasts/campaigns',
+    { method: 'POST', token, body: JSON.stringify(value) },
+  );
+}
+
+export async function campaignAction(token: string, id: string, action: 'pause' | 'resume' | 'cancel') {
+  return api<{ ok: boolean }>(`/broadcasts/campaigns/${id}/${action}`, { method: 'POST', token });
+}
+
+export async function deleteCampaign(token: string, id: string) {
+  return api<{ ok: boolean }>(`/broadcasts/campaigns/${id}`, { method: 'DELETE', token });
+}
+
+export async function completeRecipient(token: string, campaignId: string, recipientId: string, type: 'PAID' | 'DONE') {
+  return api<{ ok: boolean }>(`/broadcasts/campaigns/${campaignId}/recipients/${recipientId}/complete`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ type }),
+  });
+}
+
+export async function removeRecipient(token: string, campaignId: string, recipientId: string) {
+  return api<{ ok: boolean }>(`/broadcasts/campaigns/${campaignId}/recipients/${recipientId}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function saveOquInstructions(token: string, text: string) {
+  return api<{ ok: boolean; oquParentInstructions: string }>('/ai/settings/oqu-instructions', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify({ text }),
+  });
+}

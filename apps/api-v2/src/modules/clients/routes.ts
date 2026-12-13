@@ -211,7 +211,10 @@ export function createClientRoutes(options?: { keySet?: JWTVerifyGetKey }) {
           `;
           if (!managers[0]) throw validationError('Менеджер не найден');
         }
-        const entries = Object.entries(body).filter(([, value]) => value !== undefined);
+        const entries: Array<[string, unknown]> = Object.entries(body).filter(([, value]) => value !== undefined);
+        if (body.broadcastOptOut !== undefined) {
+          entries.push(['broadcastOptOutAt', body.broadcastOptOut ? new Date() : null]);
+        }
         if (!entries.length) throw validationError('Нет полей для обновления');
         const values = entries.map(([, value]) => value);
         const assignments = entries.map(([key], index) => `"${key}" = $${index + 1}${key === 'language' ? '::"Language"' : ''}`);

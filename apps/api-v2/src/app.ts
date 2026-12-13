@@ -20,6 +20,7 @@ import { createRealtimeRoutes } from './modules/realtime/routes';
 import { createMessagingRoutes } from './modules/messaging/routes';
 import { createWaBridgeRoutes } from './modules/messaging/wa-bridge';
 import { createHandoffRoutes } from './modules/handoff/routes';
+import { createBroadcastRoutes } from './modules/broadcasts/routes';
 import { createChannelRoutes } from './modules/channels/routes';
 import { createAuditRoutes } from './modules/audit/routes';
 import { createAutomationRoutes } from './modules/automation/routes';
@@ -71,6 +72,7 @@ export function createApp(options?: { authKeySet?: JWTVerifyGetKey }) {
   v1.route('/', createMessagingRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));
   v1.route('/', createWaBridgeRoutes());
   v1.route('/', createHandoffRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));
+  v1.route('/', createBroadcastRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));
   v1.route('/', createChannelRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));
   v1.route('/', createAuditRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));
   v1.route('/', createAutomationRoutes(options?.authKeySet ? { keySet: options.authKeySet } : undefined));

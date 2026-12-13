@@ -22,6 +22,11 @@ import {
 } from '../realtime/durable-object';
 import { ingestMessage, type ChannelInput, type IngestResult, type MessagingQueueBody } from './queue';
 import { notifyMessageStatus, notifyMessageStored } from './realtime-notify';
+import {
+  claimPacedBroadcastMessage,
+  onBroadcastReceipts,
+  onBroadcastSendResult,
+} from '../broadcasts/service';
 
 export const BRIDGE_PROVIDER = 'baileys';
 
@@ -280,6 +285,8 @@ export function createWaBridgeRoutes() {
           AND m.direction = 'OUTBOUND'::"MessageDirection"
           AND m.status = 'PENDING'::"MessageStatus"
           AND m."isInternalNote" = FALSE
+          -- Campaign messages go one by one with a random pause (claimPacedBroadcastMessage).
+          AND m."broadcastRecipientId" IS NULL
           AND m."createdAt" > NOW() - ${OUTBOX_MAX_AGE}::interval
           AND (
             m.error IS NULL
@@ -302,7 +309,12 @@ export function createWaBridgeRoutes() {
       JOIN conversations co ON co.id = claimed."conversationId"
       ORDER BY claimed."createdAt" ASC
     `);
-    return c.json({ messages: rows });
+    // «Рассылки»: at most one campaign message per random 20–60 s pause, 09:00–21:00 only.
+    const paced = await withSql(c.env, getWaitUntil(c), (sql) => claimPacedBroadcastMessage(sql))
+      .catch(() => ({ message: null, nextPollSeconds: null }));
+    const messages: Array<Record<string, unknown>> = [...rows];
+    if (paced.message) messages.push({ ...paced.message, paced: true });
+    return c.json({ messages, nextPollSeconds: paced.nextPollSeconds });
   });
 
   routes.post('/wa-bridge/outbox/:id', async (c) => {
@@ -338,6 +350,14 @@ export function createWaBridgeRoutes() {
     if (conversationId && (result.ok || result.retry === false)) {
       await notifyMessageStatus(c.env, conversationId, messageId, result.ok ? 'SENT' : 'FAILED');
     }
+    if (conversationId) {
+      await withSql(c.env, getWaitUntil(c), (sql) => onBroadcastSendResult(c.env, sql, messageId, {
+        ok: result.ok,
+        permanent: result.retry === false,
+        error: result.error ?? null,
+        channel: 'WHATSAPP',
+      })).catch(() => undefined);
+    }
     return c.json({ ok: true });
   });
 
@@ -364,6 +384,13 @@ export function createWaBridgeRoutes() {
       return out;
     });
     await Promise.all(changed.map((row) => notifyMessageStatus(c.env, row.conversationId, row.id, row.status)));
+    if (changed.length) {
+      await withSql(c.env, getWaitUntil(c), (sql) => onBroadcastReceipts(
+        c.env,
+        sql,
+        changed.map((row) => ({ messageId: row.id, status: row.status })),
+      )).catch(() => undefined);
+    }
     return c.json({ ok: true, updated: changed.length });
   });
 

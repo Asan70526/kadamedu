@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   Baby,
+  BellOff,
   Building2,
   LoaderCircle,
   Phone,
@@ -10,10 +11,112 @@ import {
   Search,
   UserRound,
 } from 'lucide-react';
-import { fetchClients, type ClientRow } from '@/lib/api';
+import { fetchClients, updateClient, type ClientRow } from '@/lib/api';
 import { SourceBadge } from '@/components/source-badge';
 
 type Props = { token: string };
+
+/** Card fields for «Рассылки»: parent, child, direction, monthly fee, language, no broadcasts. */
+function ClientCardDialog({
+  token,
+  client,
+  onClose,
+  onSaved,
+}: {
+  token: string;
+  client: ClientRow;
+  onClose: () => void;
+  onSaved: (client: ClientRow) => void;
+}) {
+  const [parentName, setParentName] = useState(client.parentName);
+  const [childName, setChildName] = useState(client.childName ?? '');
+  const [direction, setDirection] = useState(client.direction ?? '');
+  const [monthlyFee, setMonthlyFee] = useState(client.monthlyFee ? String(client.monthlyFee) : '');
+  const [language, setLanguage] = useState<'RU' | 'KK'>(client.language === 'KK' ? 'KK' : 'RU');
+  const [optOut, setOptOut] = useState(Boolean(client.broadcastOptOut));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const fee = monthlyFee.trim() ? Number(monthlyFee.replace(/\D/g, '')) : null;
+      const updated = await updateClient(token, client.id, {
+        parentName: parentName.trim() || client.parentName,
+        childName: childName.trim() || null,
+        direction: direction.trim() || null,
+        monthlyFee: fee,
+        language,
+        broadcastOptOut: optOut,
+      });
+      onSaved({ ...client, ...updated });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={onClose}>
+      <form
+        onSubmit={save}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md space-y-3 rounded-t-2xl bg-card p-5 shadow-xl sm:rounded-xl"
+      >
+        <div>
+          <p className="text-base font-semibold text-ink-900">Карточка клиента</p>
+          <p className="text-xs text-ink-500">{client.phone}</p>
+        </div>
+        <label className="block text-xs font-medium text-ink-600">
+          Имя родителя
+          <input value={parentName} onChange={(e) => setParentName(e.target.value)} className="crm-input mt-1" />
+        </label>
+        <label className="block text-xs font-medium text-ink-600">
+          ФИО ребёнка
+          <input value={childName} onChange={(e) => setChildName(e.target.value)} className="crm-input mt-1" />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs font-medium text-ink-600">
+            Направление
+            <input value={direction} onChange={(e) => setDirection(e.target.value)} className="crm-input mt-1" placeholder="Английский" />
+          </label>
+          <label className="block text-xs font-medium text-ink-600">
+            Оплата в месяц, ₸
+            <input
+              value={monthlyFee}
+              onChange={(e) => setMonthlyFee(e.target.value)}
+              inputMode="numeric"
+              className="crm-input mt-1"
+              placeholder="20000"
+            />
+          </label>
+        </div>
+        <label className="block text-xs font-medium text-ink-600">
+          Язык общения
+          <select value={language} onChange={(e) => setLanguage(e.target.value as 'RU' | 'KK')} className="crm-input mt-1">
+            <option value="RU">Русский</option>
+            <option value="KK">Казахский</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-sm text-ink-700">
+          <input type="checkbox" checked={optOut} onChange={(e) => setOptOut(e.target.checked)} />
+          Не присылать рассылки и напоминания (клиент отписался)
+        </label>
+        {error ? <p className="text-sm text-red-600">{error}</p> : null}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="btn btn-secondary btn-sm">Отмена</button>
+          <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+            {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
+            Сохранить
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
 
 export function ClientsPanel({ token }: Props) {
   const [items, setItems] = useState<ClientRow[]>([]);
@@ -22,6 +125,7 @@ export function ClientsPanel({ token }: Props) {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState<ClientRow | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,7 +218,9 @@ export function ClientsPanel({ token }: Props) {
               {items.map((client) => (
                 <tr
                   key={client.id}
-                  className="border-b border-ink-100 transition last:border-0 hover:bg-ink-50/60"
+                  onClick={() => setEditing(client)}
+                  title="Открыть карточку"
+                  className="cursor-pointer border-b border-ink-100 transition last:border-0 hover:bg-ink-50/60"
                 >
                   <td className="px-4 py-3.5">
                     <div className="flex items-center gap-2.5">
@@ -122,16 +228,24 @@ export function ClientsPanel({ token }: Props) {
                         {client.parentName.slice(0, 1).toUpperCase()}
                       </span>
                       <div>
-                        <p className="font-bold text-ink-900">{client.parentName}</p>
-                        {client.language ? (
-                          <p className="text-[11px] text-ink-400">Язык: {client.language}</p>
-                        ) : null}
+                        <p className="flex items-center gap-1 font-bold text-ink-900">
+                          {client.parentName}
+                          {client.broadcastOptOut ? (
+                            <BellOff className="h-3.5 w-3.5 text-ink-400" aria-label="Отписан от рассылок" />
+                          ) : null}
+                        </p>
+                        <p className="text-[11px] text-ink-400">
+                          {client.language === 'KK' ? 'казахский' : 'русский'}
+                          {client.direction ? ` · ${client.direction}` : ''}
+                          {client.monthlyFee ? ` · ${client.monthlyFee.toLocaleString('ru-RU')} ₸/мес` : ''}
+                        </p>
                       </div>
                     </div>
                   </td>
                   <td className="px-4 py-3.5">
                     <a
                       href={`tel:${client.phone.replace(/[^\d+]/g, '')}`}
+                      onClick={(e) => e.stopPropagation()}
                       className="inline-flex items-center gap-1.5 font-semibold text-ink-800 hover:text-brand-600"
                     >
                       <Phone className="h-3.5 w-3.5 text-brand-600" />
@@ -139,6 +253,12 @@ export function ClientsPanel({ token }: Props) {
                     </a>
                   </td>
                   <td className="px-4 py-3.5">
+                    {client.childName ? (
+                      <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                        <Baby className="h-3 w-3" />
+                        {client.childName}
+                      </span>
+                    ) : null}
                     {client.children.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {client.children.map((c) => (
@@ -152,7 +272,7 @@ export function ClientsPanel({ token }: Props) {
                           </span>
                         ))}
                       </div>
-                    ) : (
+                    ) : client.childName ? null : (
                       <span className="text-ink-400">—</span>
                     )}
                   </td>
@@ -197,6 +317,17 @@ export function ClientsPanel({ token }: Props) {
           </table>
         </div>
       )}
+      {editing ? (
+        <ClientCardDialog
+          token={token}
+          client={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => {
+            setItems((prev) => prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)));
+            setEditing(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

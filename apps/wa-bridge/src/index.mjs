@@ -421,8 +421,37 @@ function mediaKind(mime = '') {
   return 'document';
 }
 
+/**
+ * Campaign messages («Рассылки», item.paced): the API hands them out one by one with a random
+ * 20-60 s pause. Before sending we check the number is on WhatsApp and show «typing…» briefly,
+ * like a person would.
+ */
+async function preparePaced(jid) {
+  if (jid.endsWith('@s.whatsapp.net')) {
+    // An empty list = the number is not on WhatsApp; undefined / error = unknown, send anyway.
+    const list = await sock.onWhatsApp(jid).catch(() => undefined);
+    if (Array.isArray(list) && !list.some((entry) => entry.exists)) {
+      throw Object.assign(new Error('not_on_whatsapp'), { permanent: true });
+    }
+  }
+  await sock.presenceSubscribe(jid).catch(() => undefined);
+  await sock.sendPresenceUpdate('composing', jid).catch(() => undefined);
+  await sleep(2_000 + Math.floor(Math.random() * 3_000));
+  await sock.sendPresenceUpdate('paused', jid).catch(() => undefined);
+}
+
+let pacedTimer = null;
+function schedulePacedPoll(seconds) {
+  if (pacedTimer) clearTimeout(pacedTimer);
+  pacedTimer = setTimeout(() => {
+    pacedTimer = null;
+    void drainOutbox();
+  }, Math.max(1, Math.min(Number(seconds) || 30, 900)) * 1000);
+}
+
 async function sendOne(item) {
   const jid = item.externalChatId;
+  if (item.paced) await preparePaced(jid);
   const attachments = Array.isArray(item.attachments) ? item.attachments : [];
   const attachment = attachments.find((entry) => entry && typeof entry.url === 'string');
   const text = (item.text || '').trim();
@@ -454,7 +483,8 @@ async function drainOutbox() {
   try {
     do {
       drainAgain = false;
-      const { messages = [] } = await api('GET', '/wa-bridge/outbox');
+      const { messages = [], nextPollSeconds = null } = await api('GET', '/wa-bridge/outbox');
+      if (nextPollSeconds) schedulePacedPoll(nextPollSeconds);
       for (const item of messages) {
         if (!connected || !sock) return;
         try {

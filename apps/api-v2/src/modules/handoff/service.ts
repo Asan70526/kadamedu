@@ -8,6 +8,7 @@
 import type { Sql } from '../../db/client';
 import { publishRealtimeEvent } from '../realtime/durable-object';
 import { notifyMessageStored } from '../messaging/realtime-notify';
+import { moveRecipientsToManager } from '../broadcasts/service';
 
 export type HandoffReasonCode =
   | 'client_request'
@@ -65,6 +66,9 @@ const COMPLAINT = [
 const PAYMENT_ESCALATION = [
   /(?<![а-яё])(договор|контракт)(а|у|ом|е|ы|ов|ами)?(?![а-яё])|келісімшарт|\bcontract\b/i,
   /скидк|жеңілдік|discount|рассрочк|бөліп\s+төле|installment/i,
+  // deferral or a dispute about the amount
+  /отсрочк|отсроч(ить|ьте)|перенести\s+оплат|оплач(у|ить)\s+(позже|потом|попозже|через)|кейінірек\s+төле|кейін\s+төлей|мерзімін\s+ұзарт|postpone/i,
+  /(почему\s+(так\s+)?(дорого|столько|такая\s+сумма))|(сумм\S*\s+(не\s+)?(правильн|неправильн|неверн|ошиб|завышен))|не\s+соглас(ен|на|ны)\s+с\s+сумм/i,
   /(не\s+прош(ла|ёл|ел)|списал[аи]?\s+дважды|двойн\w*\s+оплат|ошибк\w*\s+(при\s+)?оплат|чек\s+не)/i,
 ];
 
@@ -267,6 +271,9 @@ export async function handoffConversation(env: Env, sql: Sql, input: HandoffInpu
     }
     return false;
   }
+
+  // «Рассылки»: reminders stop, the recipient shows «у менеджера».
+  await moveRecipientsToManager(sql, facts.id).catch(() => undefined);
 
   if (!managerInitiated) {
     const noteId = makeId();

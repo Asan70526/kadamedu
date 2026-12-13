@@ -15,6 +15,12 @@ export const clientUpdateSchema = z.object({
   language: z.enum(LANGUAGES).optional(),
   branchId: z.string().trim().min(1).nullable().optional(),
   managerId: z.string().trim().min(1).nullable().optional(),
+  /** Card fields used by «Рассылки». */
+  childName: z.string().trim().max(200).nullable().optional(),
+  direction: z.string().trim().max(120).nullable().optional(),
+  monthlyFee: z.coerce.number().int().min(0).max(10_000_000).nullable().optional(),
+  /** The client asked not to receive broadcasts and reminders. */
+  broadcastOptOut: z.boolean().optional(),
 });
 
 export const childCreateSchema = z.object({
