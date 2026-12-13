@@ -190,6 +190,7 @@ function effectiveSettings(row: Row | undefined, env: Env) {
     dailyRequestCap: Number(source.dailyRequestCap) > 0 ? Number(source.dailyRequestCap) : 800,
     dailyRequestCount: Number(source.dailyRequestCount) || 0,
     dailyRequestDate: source.dailyRequestDate || '',
+    oquParentInstructions: String(source.oquParentInstructions ?? ''),
     updatedAt: source.updatedAt ?? null,
     hasApiKey: Boolean(encrypted || env.AI_API_KEY?.trim()),
   };
@@ -339,6 +340,23 @@ export function createAiRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       effectiveSettings(await readSettings(sql), c.env),
     );
     return c.json(safeSettings(settings));
+  });
+
+  /** «Инструкция по OQU для родителей»: the AI answers parents' OQU questions from this text. */
+  routes.put('/ai/settings/oqu-instructions', auth, requirePermission('ai:write'), async (c) => {
+    const body = parseBody(
+      z.object({ text: z.string().max(20_000) }),
+      await c.req.json().catch(() => null),
+      'инструкция OQU',
+    );
+    await withSql(c.env, getWaitUntil(c), async (sql) => {
+      await sql`INSERT INTO ai_settings (id, "updatedAt") VALUES ('singleton', NOW()) ON CONFLICT (id) DO NOTHING`;
+      await sql`
+        UPDATE ai_settings SET "oquParentInstructions" = ${body.text.trim()}, "updatedAt" = NOW()
+        WHERE id = 'singleton'
+      `;
+    });
+    return c.json({ ok: true, oquParentInstructions: body.text.trim() });
   });
 
   routes.patch('/ai/settings', auth, requirePermission('ai:write'), async (c) => {

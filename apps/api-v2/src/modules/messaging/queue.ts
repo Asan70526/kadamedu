@@ -177,6 +177,7 @@ async function resolveOrCreateLead(
   parentName: string,
   phone: string,
   commentText: string,
+  allowCreate = true,
 ): Promise<string | null> {
   const open = await tx<{ id: string }[]>`
     SELECT id FROM leads
@@ -186,6 +187,7 @@ async function resolveOrCreateLead(
     LIMIT 1
   `;
   if (open[0]?.id) return open[0].id;
+  if (!allowCreate) return null;
 
   const position = await tx<{ position: string | number | null }[]>`
     SELECT max("kanbanPosition") AS position FROM leads WHERE status = 'NEW'::"LeadStatus"
@@ -274,6 +276,15 @@ export async function ingestMessage(
     const client = clients[0];
     if (!client) throw new Error('Client upsert returned no row');
 
+    // Parents answering a «Рассылки» reminder are existing students, not new sales leads.
+    const inCampaign = direction === 'INBOUND'
+      ? (await tx<{ found: boolean }[]>`
+          SELECT EXISTS (
+            SELECT 1 FROM broadcast_recipients
+            WHERE "clientId" = ${client.id} AND "lastSentAt" > NOW() - interval '30 days'
+          ) AS found
+        `.catch(() => [{ found: false }]))[0]?.found === true
+      : false;
     const leadId = direction === 'INBOUND'
       ? await resolveOrCreateLead(
         tx as unknown as Sql,
@@ -283,6 +294,7 @@ export async function ingestMessage(
         client.parentName || incoming.contactName || phone,
         phone,
         incoming.text,
+        !inCampaign,
       )
       : null;
 

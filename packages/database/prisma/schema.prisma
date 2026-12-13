@@ -372,9 +372,18 @@ model Client {
   lastSeenAt      DateTime?
   consentAt       DateTime?
   lastContactAt   DateTime?
+  /// Card fields used by «Рассылки»: child's full name, direction, monthly fee (₸).
+  childName         String?
+  direction         String?
+  monthlyFee        Int?
+  /// The client answered «стоп» — never include in broadcasts or reminders.
+  broadcastOptOut   Boolean   @default(false)
+  broadcastOptOutAt DateTime?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
+  broadcastGroupMembers BroadcastGroupMember[]
+  broadcastRecipients   BroadcastRecipient[]
   branch        Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
   manager       User?          @relation("ClientManager", fields: [managerId], references: [id], onDelete: SetNull)
   children      Child[]
@@ -559,6 +568,7 @@ model Conversation {
   lead         Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
   assignedUser User?          @relation("ConversationAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
   messages     Message[]
+  broadcastRecipients BroadcastRecipient[]
   suggestions  AISuggestion[]
   activities   Activity[]
 
@@ -587,6 +597,8 @@ model Message {
   isInternalNote  Boolean          @default(false)
   senderUserId    String?
   aiGenerated     Boolean          @default(false)
+  /// Set for messages sent by a campaign («Рассылки»).
+  broadcastRecipientId String?
   createdAt       DateTime         @default(now())
   sentAt          DateTime?
 
@@ -598,6 +610,7 @@ model Message {
   @@unique([channelId, externalId])
   @@index([conversationId, createdAt])
   @@index([createdAt])
+  @@index([broadcastRecipientId])
   @@map("messages")
 }
 
@@ -674,6 +687,8 @@ model AISettings {
   handoffReminderMinutes   Int @default(10)
   handoffEscalationMinutes Int @default(30)
   handoffOverdueHours      Int @default(24)
+  /// «Инструкция по OQU для родителей»: how to sign the attendance sheet on OQU Qosymsha.
+  oquParentInstructions    String @default("")
   updatedAt           DateTime @updatedAt
 
   @@map("ai_settings")
@@ -939,4 +954,120 @@ model OquAttendance {
   @@unique([organizationId, externalId])
   @@index([organizationId, day])
   @@map("oqu_attendance")
+}
+
+// ---------------------------------------------------------------------------
+// «Рассылки»: broadcasts and AI-led reminders
+// ---------------------------------------------------------------------------
+
+model BroadcastGroup {
+  id          String   @id @default(cuid())
+  name        String
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now())
+
+  members BroadcastGroupMember[]
+
+  @@map("broadcast_groups")
+}
+
+model BroadcastGroupMember {
+  id         String   @id @default(cuid())
+  groupId    String
+  phone      String
+  parentName String?
+  childName  String?
+  amount     Int?
+  clientId   String?
+  createdAt  DateTime @default(now())
+
+  group  BroadcastGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  client Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@unique([groupId, phone])
+  @@map("broadcast_group_members")
+}
+
+/// kind: BROADCAST | PAYMENT | OQU; status: SCHEDULED | RUNNING | PAUSED | COMPLETED | CANCELLED;
+/// schedule: NOW | ONCE | MONTHLY | WEEKLY (Asia/Almaty).
+model BroadcastCampaign {
+  id                    String    @id @default(cuid())
+  kind                  String
+  name                  String
+  status                String    @default("SCHEDULED")
+  template              String    @default("")
+  vars                  Json      @default("{}")
+  amount                Int?
+  dueDate               String?
+  month                 String?
+  link                  String?
+  schedule              String    @default("NOW")
+  scheduleTime          String?
+  scheduleDay           Int?
+  nextRunAt             DateTime?
+  lastRunAt             DateTime?
+  reminderIntervalHours Int       @default(48)
+  maxReminders          Int       @default(2)
+  createdById           String?
+  sourceCampaignId      String?
+  cancelledAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now())
+
+  recipients BroadcastRecipient[]
+
+  @@index([status, nextRunAt])
+  @@map("broadcast_campaigns")
+}
+
+model BroadcastRecipient {
+  id             String    @id @default(cuid())
+  campaignId     String
+  phone          String
+  parentName     String?
+  childName      String?
+  vars           Json      @default("{}")
+  clientId       String?
+  conversationId String?
+  channelType    String?
+  status         String    @default("QUEUED")
+  dueAt          DateTime?
+  attempts       Int       @default(0)
+  lastSentAt     DateTime?
+  lastMessageId  String?
+  repliedAt      DateTime?
+  completedAt    DateTime?
+  completedById  String?
+  error          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now())
+
+  campaign     BroadcastCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  client       Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  conversation Conversation?     @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@unique([campaignId, phone])
+  @@index([status, dueAt])
+  @@index([conversationId])
+  @@map("broadcast_recipients")
+}
+
+model BroadcastSettings {
+  id                    String    @id @default("singleton")
+  dailyLimit            Int       @default(100)
+  windowStartHour       Int       @default(9)
+  windowEndHour         Int       @default(21)
+  minDelaySeconds       Int       @default(20)
+  maxDelaySeconds       Int       @default(60)
+  reminderIntervalHours Int       @default(48)
+  maxReminders          Int       @default(2)
+  errorStopThreshold    Int       @default(3)
+  nextSendAt            DateTime?
+  consecutiveErrors     Int       @default(0)
+  haltedAt              DateTime?
+  haltReason            String?
+  updatedAt             DateTime  @default(now())
+
+  @@map("broadcast_settings")
 }

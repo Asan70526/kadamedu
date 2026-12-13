@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LoaderCircle,
   LogOut,
+  Megaphone,
   MessageSquare,
   Sparkles,
   Target,
@@ -54,6 +55,10 @@ const WazzupPanel = dynamic(
   () => import('@/components/wazzup-panel').then((m) => m.WazzupPanel),
   { ssr: false, loading: PanelFallback },
 );
+const BroadcastsPanel = dynamic(
+  () => import('@/components/broadcasts-panel').then((m) => m.BroadcastsPanel),
+  { ssr: false, loading: PanelFallback },
+);
 const UsersPanel = dynamic(
   () => import('@/components/users-panel').then((m) => m.UsersPanel),
   { ssr: false, loading: PanelFallback },
@@ -86,6 +91,7 @@ type Tab =
   | 'leads'
   | 'clients'
   | 'wazzup'
+  | 'broadcasts'
   | 'ai'
   | 'analytics'
   | 'automation'
@@ -98,6 +104,7 @@ const TAB_IDS: Tab[] = [
   'leads',
   'clients',
   'wazzup',
+  'broadcasts',
   'ai',
   'analytics',
   'automation',
@@ -118,6 +125,7 @@ const NAV: Array<{
   { id: 'leads', label: 'Лиды', icon: Target, group: 'work' },
   { id: 'wazzup', label: 'Чаты', icon: MessageSquare, group: 'work' },
   { id: 'clients', label: 'Клиенты', icon: UserRound, group: 'work' },
+  { id: 'broadcasts', label: 'Рассылки', icon: Megaphone, group: 'work' },
   { id: 'ai', label: 'ИИ-ассистент', short: 'ИИ', icon: Sparkles, group: 'manage' },
   { id: 'analytics', label: 'Аналитика', icon: BarChart3, group: 'manage' },
   { id: 'automation', label: 'Автоматизация', short: 'Авто', icon: Zap, group: 'manage', roles: ['ADMIN', 'SUPERVISOR'] },
@@ -409,6 +417,9 @@ export default function CrmHomePage() {
               onUnreadChange={setUnreadChats}
               openChatRequest={openChatRequest}
             />
+          ) : null}
+          {tab === 'broadcasts' ? (
+            <BroadcastsPanel token={token} role={user.role} onOpenChat={openChatFromAlert} />
           ) : null}
           {tab === 'ai' ? (
             <AiAssistantPanel token={token} canWrite={user.role === 'ADMIN'} />

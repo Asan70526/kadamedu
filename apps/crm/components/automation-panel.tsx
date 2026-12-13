@@ -7,6 +7,7 @@ import {
   fetchAiStatus,
   fetchAutomationRules,
   probeAi,
+  saveOquInstructions,
   smokeAi,
   updateAiSettings,
   type AiSettingsDto,
@@ -30,6 +31,9 @@ export function AutomationPanel({ token, canWrite = false }: Props) {
   const [saving, setSaving] = useState(false);
   const [ok, setOk] = useState('');
   const [error, setError] = useState('');
+  const [oquText, setOquText] = useState('');
+  const [oquSaving, setOquSaving] = useState(false);
+  const [oquSaved, setOquSaved] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -45,6 +49,7 @@ export function AutomationPanel({ token, canWrite = false }: Props) {
       if (statusRes.status === 'fulfilled') setStatus(statusRes.value);
       if (settingsRes.status === 'fulfilled') {
         setSettings(settingsRes.value);
+        setOquText(settingsRes.value.oquParentInstructions ?? '');
         setModel(settingsRes.value.model || DEFAULT_MODEL);
         setBaseUrl(settingsRes.value.baseUrl || DEFAULT_BASE);
       } else if (statusRes.status === 'fulfilled') {
@@ -280,6 +285,51 @@ export function AutomationPanel({ token, canWrite = false }: Props) {
             <p className="text-xs text-ink-400">Только ADMIN может менять ключ.</p>
           )}
         </form>
+      </section>
+
+      <section className="crm-card p-5">
+        <h2 className="text-sm font-bold text-ink-900">Инструкция по OQU для родителей</h2>
+        <p className="mt-1 text-xs text-ink-500">
+          По этому тексту ИИ отвечает родителям в напоминании «Подпись посещения OQU»: как войти, где подписать
+          табель, что делать, если не видно табеля или забыт пароль. Чего нет в инструкции — ИИ передаст менеджеру.
+        </p>
+        <textarea
+          value={oquText}
+          onChange={(e) => {
+            setOquText(e.target.value);
+            setOquSaved(false);
+          }}
+          rows={8}
+          disabled={!canWrite}
+          placeholder={'1. Откройте https://oqu-qosymsha.edu.kz/kz/krg и войдите через ЭЦП или по SMS…\n2. …'}
+          className="crm-input mt-3 min-h-[160px]"
+        />
+        {canWrite ? (
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={oquSaving}
+              onClick={async () => {
+                setOquSaving(true);
+                setError('');
+                try {
+                  const saved = await saveOquInstructions(token, oquText);
+                  setOquText(saved.oquParentInstructions);
+                  setOquSaved(true);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Не удалось сохранить инструкцию');
+                } finally {
+                  setOquSaving(false);
+                }
+              }}
+              className="btn btn-secondary btn-sm"
+            >
+              {oquSaving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
+              Сохранить инструкцию
+            </button>
+            {oquSaved ? <span className="text-xs text-emerald-700">Сохранено</span> : null}
+          </div>
+        ) : null}
       </section>
 
       <section className="crm-card p-5">

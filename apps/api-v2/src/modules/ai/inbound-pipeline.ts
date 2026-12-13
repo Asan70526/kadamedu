@@ -19,6 +19,13 @@ import {
   type HandoffReasonCode,
 } from '../handoff/service';
 import { DEFAULT_SYSTEM_PROMPT_KK, DEFAULT_SYSTEM_PROMPT_RU } from './prompts';
+import { looksKazakh, stopConfirmation } from '../broadcasts/core';
+import {
+  handleBroadcastInbound,
+  markReplyDone,
+  reminderPromptBlock,
+  type BroadcastReplyContext,
+} from '../broadcasts/service';
 
 type Row = Record<string, any> & { id: string };
 
@@ -38,6 +45,8 @@ type AiAction = {
   handoffReason?: string | null;
   /** One sentence for the manager: what the client wants. */
   summary?: string | null;
+  /** Reply to a reminder: the parent says they paid / signed the OQU attendance sheet. */
+  campaignDone?: boolean;
   doNotContact?: boolean;
   lostReasonCode?: LeadLostReasonCode | null;
   /** Everything needed is collected and the parent chose a time: a manager should take over. */
@@ -329,6 +338,58 @@ async function consumeDailyBudget(sql: Sql, cap: number, used: number, day: stri
 }
 
 /**
+ * One short text completion with the CRM's AI settings (used by «Рассылки» to write personal
+ * reminders). Returns null when the AI is off, over its daily budget or the call fails.
+ */
+export async function completeText(
+  env: Env,
+  sql: Sql,
+  input: { system: string; user: string; maxTokens?: number },
+): Promise<string | null> {
+  const settings = (await sql<Row[]>`SELECT * FROM ai_settings WHERE id = 'singleton'`)[0];
+  const apiKey = await decryptApiKey(env, settings?.apiKeyEncrypted);
+  const baseUrl = String(settings?.baseUrl || env.AI_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const model = String(settings?.model || env.AI_MODEL || DEFAULT_MODEL).trim();
+  const envEnabled = (env.AI_ENABLED ?? 'true').trim().toLowerCase();
+  if (envEnabled === 'false' || envEnabled === '0' || envEnabled === 'off' || !apiKey || !model) return null;
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Almaty', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const used = settings?.dailyRequestDate === day ? Number(settings.dailyRequestCount) || 0 : 0;
+  const cap = Number(settings?.dailyRequestCap) > 0 ? Number(settings?.dailyRequestCap) : 800;
+  if (!(await consumeDailyBudget(sql, cap, used, day))) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25_000);
+  try {
+    const modern = /gpt-([5-9]|\d{2,})|gpt-.*luna|gpt-.*sol|gpt-.*terra|^o[0-9]/i.test(model);
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        ...chatCompletionOptions(model, modern ? 2000 : (input.maxTokens ?? 400), 0.9, 'low'),
+        messages: [
+          { role: 'system', content: input.system },
+          { role: 'user', content: input.user },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as
+      | { choices?: Array<{ message?: { content?: string } }> }
+      | null;
+    const text = payload?.choices?.[0]?.message?.content?.trim() ?? '';
+    return text || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
  * After an inbound messenger message is stored: AUTO reply + Kanban stage updates.
  */
 export async function runInboundAiPipeline(
@@ -359,6 +420,40 @@ export async function runInboundAiPipeline(
   `;
   const conversation = conversations[0];
   if (!conversation) return;
+
+  // «Если родитель пишет на казахском — язык казахский» (for the AI and for reminders).
+  if (conversation.clientId && conversation.language !== 'KK' && looksKazakh(text)) {
+    await sql`UPDATE clients SET language = 'KK'::"Language", "updatedAt" = NOW() WHERE id = ${conversation.clientId}`;
+    conversation.language = 'KK';
+  }
+
+  // «Рассылки»: «стоп» → no more broadcasts; a reply to a reminder updates its status.
+  const broadcast = await handleBroadcastInbound(env, sql, {
+    conversationId: conversation.id,
+    clientId: conversation.clientId ?? null,
+    text,
+    aiEnabled: Boolean(conversation.aiEnabled),
+  }).catch(() => null);
+  if (broadcast?.type === 'stop' && broadcast.inCampaign) {
+    if (conversation.aiEnabled) {
+      const stopChannel = (await sql<Row[]>`
+        SELECT id, type::text AS type, provider, "externalChannelId", "credentialsEncrypted",
+          "isActive", status::text AS status
+        FROM channels WHERE id = ${conversation.channelId} LIMIT 1
+      `)[0];
+      await deliverAiReply(env, sql, {
+        conversationId: conversation.id,
+        channelId: conversation.channelId,
+        channel: stopChannel,
+        externalChatId: null,
+        replyText: stopConfirmation(conversation.language === 'KK' ? 'KK' : 'RU'),
+      });
+    }
+    return;
+  }
+  const reminder: BroadcastReplyContext | null = broadcast?.type === 'reply' && broadcast.context.kind !== 'BROADCAST'
+    ? broadcast.context
+    : null;
 
   // Client wrote to us → full AUTO access (unless manager explicitly took over via aiEnabled=false).
   let aiMode = String(conversation.aiMode || 'AUTO');
@@ -530,6 +625,11 @@ export async function runInboundAiPipeline(
       : '',
   ].filter(Boolean).join('\n\n');
 
+  const reminderBlock = reminder
+    ? reminderPromptBlock(reminder, String(settings?.oquParentInstructions ?? ''))
+    : '';
+  const sales = !reminder;
+
   const systemPrompt = language === 'KK'
     ? (settings?.systemPromptKk || settings?.systemPromptRu || DEFAULT_SYSTEM_PROMPT_KK)
     : (settings?.systemPromptRu || DEFAULT_SYSTEM_PROMPT_RU);
@@ -544,20 +644,22 @@ export async function runInboundAiPipeline(
     'Перед ответом перечитай всю переписку: если родитель уже назвал что-то (филиал, направление, возраст, имя, способ оплаты) — считай это известным, подтверди коротко и НИКОГДА не спрашивай снова. Короткий ответ вроде «Карбышева 15» или «давай» — это ответ на твой последний вопрос.',
     'Отвечай именно на последнее сообщение родителя. Если он недоволен или поправляет тебя — коротко извинись один раз и исправься.',
     'Задавай не больше одного вопроса за сообщение, только про то, чего ещё не хватает.',
-    `ЧТО УЖЕ ИЗВЕСТНО О ЗАЯВКЕ:\n${knownLines.length ? knownLines.join('\n') : '- пока ничего'}`,
-    missing.length
+    reminderBlock,
+    sales ? `ЧТО УЖЕ ИЗВЕСТНО О ЗАЯВКЕ:\n${knownLines.length ? knownLines.join('\n') : '- пока ничего'}` : '',
+    !sales ? '' : missing.length
       ? `ЧЕГО НЕ ХВАТАЕТ (спрашивай по одному, если родитель ещё не сказал в переписке): ${missing.join(', ')}.`
       : 'Все данные собраны.',
-    'СЛЕДУЮЩИЙ ШАГ, когда направление, возраст, филиал и способ оплаты известны: предложи записать на первое занятие — спроси удобные дни и время. Когда родитель назвал время — поблагодари и скажи, что менеджер подтвердит расписание и пришлёт детали оплаты (для ваучера — подскажет по шагам OQU). Укажи "readyForManager":true.',
+    !sales ? '' : 'СЛЕДУЮЩИЙ ШАГ, когда направление, возраст, филиал и способ оплаты известны: предложи записать на первое занятие — спроси удобные дни и время. Когда родитель назвал время — поблагодари и скажи, что менеджер подтвердит расписание и пришлёт детали оплаты (для ваучера — подскажет по шагам OQU). Укажи "readyForManager":true.',
     'В extracted верни то, что родитель назвал в переписке: childAge, childName, branchId и courseId — СТРОГО id из блока КАТАЛОГ (или null, если не уверен).',
     catalogText ? `КАТАЛОГ:\n${catalogText}` : '',
     'Ответь СТРОГО одним JSON-объектом:',
-    '{"reply":"текст ответа родителю","intent":"greeting|consult|paid|voucher|refuse|handoff|other","nextStatus":"CONSULTATION|AWAITING_PAYMENT|AWAITING_VOUCHER|REJECTED|null","paymentPath":"UNKNOWN|PAID|VOUCHER|null","handoff":false,"handoffReason":"client_request|complaint|payment|unsure|null","summary":"одно предложение для менеджера: что хочет клиент","confident":true,"doNotContact":false,"lostReasonCode":"EXPLICIT_REFUSAL|NO_RESPONSE_72H|OTHER|null","readyForManager":false,"extracted":{"childAge":null,"childName":null,"programInterest":null,"branchId":null,"courseId":null}}',
+    '{"reply":"текст ответа родителю","intent":"greeting|consult|paid|voucher|refuse|handoff|other","nextStatus":"CONSULTATION|AWAITING_PAYMENT|AWAITING_VOUCHER|REJECTED|null","paymentPath":"UNKNOWN|PAID|VOUCHER|null","handoff":false,"handoffReason":"client_request|complaint|payment|unsure|null","summary":"одно предложение для менеджера: что хочет клиент","confident":true,"doNotContact":false,"lostReasonCode":"EXPLICIT_REFUSAL|NO_RESPONSE_72H|OTHER|null","readyForManager":false,"campaignDone":false,"extracted":{"childAge":null,"childName":null,"programInterest":null,"branchId":null,"courseId":null}}',
+    reminder ? 'В ответе на напоминание: nextStatus=null, paymentPath=null, readyForManager=false.' : '',
     'ПЕРЕДАЧА МЕНЕДЖЕРУ: handoff=true (и handoffReason), если: родитель просит человека/менеджера (client_request); недоволен, жалуется или хочет вернуть деньги (complaint); вопрос об оплате, договоре, скидке, рассрочке или проблеме с платежом, который нельзя решить по БАЗЕ ЗНАНИЙ (payment); ты не знаешь точного ответа или не уверен (unsure, confident=false). Не выдумывай факты. При handoff=true reply можно оставить пустым — клиенту сообщат, что подключится менеджер. В summary кратко опиши, что хочет клиент.',
     'ЦЕНА: платно 20 000 ₸/мес за 1 ребёнка (все направления); ваучер OQU (oqu-qosymsha.edu.kz) — бесплатно (0 ₸) на Английский язык и Программирование. Называй сразу, не откладывай.',
     'Если факта нет в базе и ответ важен для родителя — передай менеджеру (handoff=true, handoffReason="unsure").',
-    'Канбан: NEW/FIRST_CONTACT → CONSULTATION при старте диалога.',
-    'Платное → AWAITING_PAYMENT+PAID; ваучер/OQU → AWAITING_VOUCHER+VOUCHER; отказ → REJECTED. Никогда ENROLLED.',
+    sales ? 'Канбан: NEW/FIRST_CONTACT → CONSULTATION при старте диалога.' : '',
+    sales ? 'Платное → AWAITING_PAYMENT+PAID; ваучер/OQU → AWAITING_VOUCHER+VOUCHER; отказ → REJECTED. Никогда ENROLLED.' : '',
     `Текущий лид: status=${conversation.leadStatus ?? 'n/a'}, paymentPath=${conversation.leadPaymentPath ?? 'UNKNOWN'}, childAge=${conversation.leadChildAge ?? 'n/a'}.`,
     `ГРУППЫ OQU:\n${oquSummary}`,
     `БАЗА ЗНАНИЙ:\n${knowledgeText || '(пусто — цена всё равно 20 000 ₸/мес или бесплатно по ваучеру)'}`,
@@ -619,8 +721,18 @@ export async function runInboundAiPipeline(
     }
   }
 
+  if (action && reminder) {
+    // Replies to reminders never move the sales Kanban.
+    action.nextStatus = null;
+    action.paymentPath = null;
+    action.readyForManager = false;
+    if (action.campaignDone === true && !action.handoff) {
+      await markReplyDone(env, sql, reminder).catch(() => undefined);
+    }
+  }
+
   const leadStatus = (conversation.leadStatus as LeadStatus | null) ?? null;
-  if (action && conversation.leadId && (leadStatus === 'NEW' || leadStatus === 'FIRST_CONTACT')) {
+  if (action && !reminder && conversation.leadId && (leadStatus === 'NEW' || leadStatus === 'FIRST_CONTACT')) {
     if (action.nextStatus !== 'REJECTED') action.nextStatus = 'CONSULTATION';
     if (!action.intent || action.intent === 'other') action.intent = 'consult';
   }
