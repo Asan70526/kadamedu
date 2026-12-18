@@ -247,6 +247,63 @@ def message_payload(message: Any, me: str, peer: Any) -> dict | None:
     }
 
 
+NUMBER_KEY_HINTS = ("number", "digit", "nonce_code", "challenge_code", "match")
+
+
+def walk_values(value: Any, path: str = "", depth: int = 0):
+    """Every (path, scalar) in a login response, including JSON embedded in strings."""
+    if depth > 40:
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from walk_values(item, f"{path}.{key}", depth + 1)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from walk_values(item, f"{path}[{index}]", depth + 1)
+    elif isinstance(value, str):
+        text = value.strip()
+        if text[:1] in "{[" and len(text) < 2_000_000:
+            try:
+                yield from walk_values(json.loads(text), path + "<json>", depth + 1)
+                return
+            except ValueError:
+                pass
+        yield path, value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield path, value
+
+
+def approval_number(outcome: Any) -> tuple[str | None, list[str]]:
+    """The number Instagram shows the phone («нажмите на число, показанное на другом устройстве»).
+
+    Returns the number (if found) and short, safe notes for the log: only paths whose names look
+    like a number to match, with 1–3 digit values (never tokens, codes or passwords).
+    """
+    found: list[tuple[str, str]] = []
+    for path, value in walk_values(outcome):
+        name = path.lower()
+        if not any(hint in name for hint in NUMBER_KEY_HINTS):
+            continue
+        text = str(value).strip()
+        if text.isdigit() and 1 <= len(text) <= 3:
+            found.append((path[-80:], text))
+    notes = [f"{path}={value}" for path, value in found[:10]]
+    two_digit = [value for _, value in found if len(value) == 2]
+    return (two_digit[0] if two_digit else (found[0][1] if found else None)), notes
+
+
+def log_caa_steps(client: Client, error: Exception) -> None:
+    """Which login steps Instagram asked for (action names only — no tokens, codes or passwords)."""
+    outcome = getattr(error, "caa_initial_outcome", None) or {}
+    try:
+        markers = client._caa_result_action_markers(outcome) if outcome else []
+    except Exception:  # noqa: BLE001
+        markers = []
+    steps = sorted({marker.split(":", 1)[0] + ":" + marker.split(":", 1)[1][:60] for marker in markers})
+    keys = sorted(outcome.keys()) if isinstance(outcome, dict) else []
+    log.warning("login steps from Instagram: %s; outcome keys: %s", steps[:20], keys[:20])
+
+
 # ---------------------------------------------------------------------------------------------
 # The bridge (one worker thread owns the Instagram client)
 # ---------------------------------------------------------------------------------------------
@@ -331,7 +388,7 @@ class Bridge:
         self.username = username
         self.user_id = ""
         self.pending_login = {"username": username, "password": password, "at": time.time()}
-        self.report("CONNECTING")
+        self.report("CONNECTING", message="Отправляю логин и пароль в Instagram…")
         client = new_client()
         client.challenge_code_handler = self.challenge_code
         try:
@@ -357,6 +414,7 @@ class Bridge:
         except BLOCK_ERRORS as error:
             self.pending_login = None
             log.warning("login blocked: %s", type(error).__name__)
+            log_caa_steps(client, error)
             self.pause("BLOCKED", "Instagram временно ограничил вход. Попробуйте позже.")
         except (ChallengeRequired, ChallengeError) as error:
             # Usually «Это были вы?» in the Instagram app on the phone.
@@ -371,8 +429,26 @@ class Bridge:
         except (ClientConnectionError, requests.RequestException) as error:
             self.report("LOGIN_FAILED", message=f"Нет связи с Instagram: {type(error).__name__}")
         except ClientError as error:
-            self.pending_login = None
             log.warning("login failed: %s %s", type(error).__name__, str(error)[:200])
+            log_caa_steps(client, error)
+            outcome = getattr(error, "caa_initial_outcome", None)
+            if outcome:
+                # Instagram stopped the new login and asked the phone to confirm it (often «нажмите
+                # на число, показанное на другом устройстве»): show that number in the CRM.
+                number, notes = approval_number(outcome)
+                log.warning("approval number %s; candidates: %s", "found" if number else "not found", notes)
+                self.report(
+                    "NEED_APPROVAL",
+                    approvalNumber=number,
+                    message=(
+                        f"Instagram просит подтвердить вход на телефоне. Если там нужно выбрать число — нажмите {number}."
+                        if number else
+                        "Instagram просит подтвердить вход на телефоне. Если там просят выбрать число, закройте "
+                        "это окно крестиком (не нажимайте «Нет, это не я») и нажмите здесь «Я подтвердил»."
+                    ),
+                )
+                return
+            self.pending_login = None
             self.report("LOGIN_FAILED", message="Instagram не принял вход. Попробуйте ещё раз позже.")
 
     def submit_code(self, code: str) -> None:
@@ -386,6 +462,7 @@ class Bridge:
     def approved(self) -> None:
         login = self.pending_login
         if login and time.time() - login["at"] <= PENDING_LOGIN_TTL:
+            self.report("CONNECTING", message="Повторяю вход после подтверждения…")
             self.login(login["username"], login["password"])
             return
         # Running session that Instagram wanted confirmed: just try it again.

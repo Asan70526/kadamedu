@@ -62,6 +62,7 @@ const igStatusSchema = z.object({
   userId: z.string().trim().max(64).optional().nullable(),
   codeMethod: z.string().trim().max(20).optional().nullable(),
   codeHint: z.string().trim().max(100).optional().nullable(),
+  approvalNumber: z.string().trim().regex(/^\d{1,3}$/).optional().nullable(),
   message: z.string().trim().max(300).optional().nullable(),
   retryAt: z.number().int().positive().optional().nullable(),
 });
@@ -266,6 +267,7 @@ export function createIgBridgeRoutes() {
       userId: userId ?? null,
       codeMethod: state === 'NEED_CODE' ? body.data.codeMethod ?? null : null,
       codeHint: state === 'NEED_CODE' ? body.data.codeHint ?? null : null,
+      approvalNumber: state === 'NEED_APPROVAL' ? body.data.approvalNumber ?? null : null,
       message: body.data.message ?? null,
       retryAt: body.data.retryAt ?? null,
       updatedAt: new Date().toISOString(),

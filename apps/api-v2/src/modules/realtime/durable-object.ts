@@ -32,6 +32,8 @@ export type IgBridgeState = {
   userId?: string | null;
   codeMethod?: string | null;
   codeHint?: string | null;
+  /** «Нажмите на число, показанное на другом устройстве»: the number to pick on the phone. */
+  approvalNumber?: string | null;
   message?: string | null;
   retryAt?: number | null;
   updatedAt: string;

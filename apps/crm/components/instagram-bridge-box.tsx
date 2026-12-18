@@ -253,10 +253,26 @@ export function InstagramBridgeBox({
           <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
           <span>
             Instagram просит подтвердить вход. Откройте приложение Instagram на телефоне с этим аккаунтом: появится
-            уведомление «Это вы?» или «Попытка входа» — нажмите «Это я». Если уведомления нет, откройте Настройки →
-            Центр аккаунтов → Пароль и безопасность → «Где выполнен вход». Затем вернитесь сюда.
+            «Это вы?» или «Попытка входа на устройстве Google Pixel 8 Pro» — это компьютер в офисе.
           </span>
         </p>
+        {info.approvalNumber ? (
+          <div className="flex items-center gap-4 rounded-lg bg-card p-3">
+            <span className="flex h-16 w-20 shrink-0 items-center justify-center rounded-xl border-2 border-brand-500 text-3xl font-bold text-ink-900">
+              {info.approvalNumber}
+            </span>
+            <span className="text-ink-700">
+              На телефоне нажмите это число: <span className="font-semibold">{info.approvalNumber}</span>. Потом нажмите
+              «Я подтвердил».
+            </span>
+          </div>
+        ) : (
+          <p className="rounded-lg bg-amber-50 p-2.5 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            Если телефон просит «нажать на число, показанное на другом устройстве», а здесь числа нет — не угадывайте и не
+            нажимайте «Нет, это не я». Закройте окно на телефоне крестиком и нажмите «Я подтвердил». Если вход снова
+            не пройдёт, подождите 30 минут: Instagram перестанет спрашивать так часто.
+          </p>
+        )}
         <button type="button" disabled={!!busy} onClick={() => void run('approved', () => instagramApproved(token))} className="btn btn-primary btn-sm">
           {busy === 'approved' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
           Я подтвердил

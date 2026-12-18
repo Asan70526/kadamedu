@@ -795,6 +795,7 @@ export type InstagramBridgeInfo = {
   username?: string | null;
   codeMethod?: string | null;
   codeHint?: string | null;
+  approvalNumber?: string | null;
   message?: string | null;
   retryAt?: number | null;
   updatedAt: string;
