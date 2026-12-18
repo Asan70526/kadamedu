@@ -16,16 +16,16 @@
   --color-ink-100: #f4f4f5;
   --color-ink-200: #e4e4e7;
   --color-ink-300: #d4d4d8;
-  --color-ink-400: #a1a1aa;
-  --color-ink-500: #71717a;
+  --color-ink-400: #758198;
+  --color-ink-500: #606d84;
   --color-ink-600: #52525b;
   --color-ink-700: #3f3f46;
   --color-ink-800: #27272a;
-  --color-ink-900: #18181b;
+  --color-ink-900: #142443;
   --color-ink-950: #09090b;
   --color-card: #ffffff;
-  --color-page: #f7f7f8;
-  --color-line: #ebebee;
+  --color-page: #f3f6fb;
+  --color-line: #e3e8f2;
 }
 
 html.dark {
@@ -357,7 +357,7 @@ body {
     display: flex;
     align-items: center;
     gap: 0.625rem;
-    height: 2.125rem;
+    height: 2.45rem;
     padding: 0 0.625rem;
     border-radius: 0.5rem;
     font-size: 0.8125rem;
@@ -397,13 +397,32 @@ body {
   }
 
   .wa-row-active {
-    background: var(--color-ink-100);
-    box-shadow: inset 2px 0 0 var(--color-brand-600);
+    background: var(--color-brand-50);
+    box-shadow: inset 3px 0 0 var(--color-brand-600);
   }
 
   .wa-wallpaper {
-    background-color: var(--color-page);
+    background: linear-gradient(130deg,#cceeea,#dbe7fb 52%,#d2dcfa);
   }
+  .wa-wallpaper[data-wall="sunset"] {
+    background: linear-gradient(130deg,#fce3cd,#fbdbde 55%,#e3d5fa);
+  }
+  html.dark .wa-wallpaper {
+    background: linear-gradient(130deg,#113239,#152341 58%,#241d49);
+  }
+  html.dark .wa-wallpaper[data-wall="sunset"] {
+    background: linear-gradient(130deg,#42241d,#361f33,#261e40);
+  }
+  .wa-wallpaper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: url('/study.svg') repeat;
+    opacity: .13;
+  }
+  html.dark .wa-wallpaper::after { filter: brightness(2); }
+  .wa-shell .wa-wallpaper[data-wall="paper"] { background: var(--color-page); }
+  .wa-wallpaper[data-wall="paper"]::after { display:none; }
 
   .wa-composer {
     border-top: 1px solid var(--color-line);
@@ -414,15 +433,26 @@ body {
     border: 1px solid var(--color-line);
     background: var(--color-card);
     color: var(--color-ink-900);
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
   }
 
   .wa-bubble-out {
-    background: var(--color-brand-600);
+    background: linear-gradient(135deg, #4b63e6 0%, #3a4fd0 100%);
     color: #fff;
+    box-shadow: 0 1px 3px rgba(51, 70, 184, 0.25);
+  }
+
+  /* Replies written by the AI assistant: violet, so managers see at a glance who wrote what. */
+  .wa-bubble-ai {
+    background: linear-gradient(135deg, #6750cb 0%, #5541be 100%);
   }
 
   html.dark .wa-bubble-out {
-    background: #4059d9;
+    background: linear-gradient(135deg, #4b63e6 0%, #3a4fd0 100%);
+  }
+
+  html.dark .wa-bubble-ai {
+    background: linear-gradient(135deg, #6d4fe0 0%, #5040c2 100%);
   }
 
   .wa-bubble-out a {
@@ -470,5 +500,42 @@ body {
     .skeleton {
       animation: none;
     }
+  }
+}
+
+html.dark .crm-rail {
+  --color-ink-900: #ffffff;
+  --color-ink-800: #ffffff;
+  --color-ink-700: #eef5ff;
+  --color-ink-600: #c8d6f1;
+  --color-ink-400: #94a9d1;
+  --color-ink-100: #243c64;
+  --color-ink-50: #223655;
+  --color-line: #2b4060;
+  background: linear-gradient(165deg, #172e54, #0e1d38 80%);
+}
+.crm-rail > div:first-child { height: 76px; }
+.crm-rail nav > div > p { letter-spacing: .1em; text-transform: uppercase; margin-bottom: 9px; }
+.crm-rail .nav-item { height: 40px; gap: 13px; font-size: 14px; }
+html.dark .crm-rail .nav-item[data-active="true"] {background: #3862df; color: white;}
+html.dark .crm-rail .nav-item[data-active="true"] svg { color:white; }
+html.dark .crm-rail .nav-item[data-active="true"] span:last-child:not(:only-of-type) {background:white;color:#2548ab;}
+.campaign-tile { --tone: #0284c7; background: linear-gradient(120deg,color-mix(in srgb,var(--tone) 8%,var(--color-card)),var(--color-card)); }
+.campaign-tile[data-kind="PAYMENT"] { --tone: #009e77; }
+.campaign-tile[data-kind="OQU"] { --tone: #8757e3; }
+.campaign-tile:hover { border-color:var(--tone); transform:translateY(-2px); }
+.dash-hero {
+  background:
+    linear-gradient(90deg,#173475 0%,transparent 50%,#14326b88),
+    url('/peaks.svg') center bottom / 100% 100% no-repeat, #3260bf;
+  box-shadow: 0 8px 24px -12px rgba(64, 89, 217, 0.55);
+}
+
+button:enabled { cursor:pointer; }
+
+@media (max-width: 640px) {
+  .dash-hero {
+    background: linear-gradient(90deg,#183879 4%,#173475c9 45%,transparent 85%),
+      url('/peaks.svg') 74% bottom / auto 100% no-repeat, #3260bf;
   }
 }

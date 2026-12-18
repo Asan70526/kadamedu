@@ -74,8 +74,8 @@ const campaignSchema = z.object({
   scheduleDate: dateKey.nullable().optional(),
   scheduleTime: z.string().trim().regex(/^\d{1,2}:\d{2}$/).nullable().optional(),
   scheduleDay: z.coerce.number().int().min(1).max(31).nullable().optional(),
-  reminderIntervalHours: z.coerce.number().int().min(1).max(24 * 14).nullable().optional(),
-  maxReminders: z.coerce.number().int().min(0).max(5).nullable().optional(),
+  reminderIntervalHours: z.coerce.number().int().min(12).max(24 * 14).nullable().optional(),
+  maxReminders: z.coerce.number().int().min(0).max(3).nullable().optional(),
   recipients: z.array(recipientInput).min(1).max(2000),
   saveAsGroup: z.string().trim().max(120).nullable().optional(),
   sourceCampaignId: z.string().trim().max(40).nullable().optional(),
@@ -92,8 +92,8 @@ const settingsSchema = z.object({
   windowEndHour: z.coerce.number().int().min(1).max(24),
   minDelaySeconds: z.coerce.number().int().min(5).max(600),
   maxDelaySeconds: z.coerce.number().int().min(5).max(1800),
-  reminderIntervalHours: z.coerce.number().int().min(1).max(24 * 14),
-  maxReminders: z.coerce.number().int().min(0).max(5),
+  reminderIntervalHours: z.coerce.number().int().min(12).max(24 * 14),
+  maxReminders: z.coerce.number().int().min(0).max(3),
 });
 
 /** Normalise and de-duplicate recipients sent by the CRM. */
@@ -415,6 +415,7 @@ export function createBroadcastRoutes(options?: { keySet?: JWTVerifyGetKey }) {
 
     const userId = c.get('authUser').id;
     const id = makeId();
+    let skipped = 0;
     await withSql(c.env, getWaitUntil(c), async (sql) => {
       const settings = await loadBroadcastSettings(sql);
       await sql.begin(async (tx) => {
@@ -454,6 +455,22 @@ export function createBroadcastRoutes(options?: { keySet?: JWTVerifyGetKey }) {
           FROM clients cl
           WHERE r."campaignId" = ${id} AND cl.id = r."clientId" AND cl."broadcastOptOut" = TRUE
         `;
+        // One parent, one reminder of a kind at a time: a number that is still waiting in another
+        // running campaign of the same kind is not reminded twice (no double messages).
+        if (kind !== 'BROADCAST') {
+          const doubled = await t<{ id: string }[]>`
+            UPDATE broadcast_recipients r SET status = 'REMOVED', "completedAt" = NOW(),
+              error = 'уже есть в другой активной кампании: ' || other_c.name
+            FROM broadcast_recipients other_r
+            JOIN broadcast_campaigns other_c ON other_c.id = other_r."campaignId"
+            WHERE r."campaignId" = ${id} AND r.status = 'QUEUED'
+              AND other_r.phone = r.phone AND other_r."campaignId" <> ${id}
+              AND other_c.kind = ${kind} AND other_c.status IN ('SCHEDULED', 'RUNNING', 'PAUSED')
+              AND other_r.status IN ('QUEUED', 'SENT', 'DELIVERED', 'READ', 'REPLIED', 'PAID_PENDING')
+            RETURNING r.id
+          `;
+          skipped = doubled.length;
+        }
       });
       if (body.saveAsGroup?.trim()) {
         await saveGroup(sql, makeId(), body.saveAsGroup.trim(), valid, userId);
@@ -464,7 +481,7 @@ export function createBroadcastRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       }
     });
     await publishBroadcastUpdate(c.env, { campaignId: id });
-    return c.json({ id, recipients: valid.length, invalid, nextRunAt }, 201);
+    return c.json({ id, recipients: valid.length, invalid, nextRunAt, skipped }, 201);
   });
 
   routes.post('/broadcasts/campaigns/:id/pause', auth, read, async (c) => {

@@ -60,6 +60,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 type Props = {
   token: string;
   role: string;
+  initialCampaign?: string;
   onOpenChat: (conversationId: string) => void;
 };
 
@@ -174,15 +175,19 @@ type View =
   | { type: 'campaign'; id: string }
   | { type: 'groups' };
 
-export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
+export function BroadcastsPanel({ token, role, onOpenChat, initialCampaign }: Props) {
   const isAdmin = role === 'ADMIN';
-  const [view, setView] = useState<View>({ type: 'list' });
+  const [view, setView] = useState<View>(initialCampaign ? { type: 'campaign', id: initialCampaign } : { type: 'list' });
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [settings, setSettings] = useState<BroadcastSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [listFilter, setListFilter] = useState<'all' | 'active' | 'attention' | 'done'>('all');
+  const [query, setQuery] = useState('');
+  const [howOpen, setHowOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -249,6 +254,13 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
     </div>
   ) : null;
 
+  const activeCampaigns = campaigns.filter((item) => ['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+  const doneCampaigns = campaigns.filter((item) => !['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+
+  const attentionCampaigns = campaigns.filter(item => attentionCount(item) > 0);
+  const shown = {all: campaigns, active: activeCampaigns, done: doneCampaigns, attention: attentionCampaigns}[listFilter]
+    .filter(item => [item.name, KIND[item.kind].label, CAMPAIGN_STATUS[item.status].label].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const sent = settings?.sentToday ?? 0;
   if (view.type === 'wizard') {
     return (
       <div className="mx-auto max-w-4xl">
@@ -259,8 +271,9 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
           prefill={view.prefill}
           settings={settings}
           onCancel={() => setView({ type: 'list' })}
-          onCreated={(id) => {
+          onCreated={(id, note) => {
             void load();
+            setNotice(note);
             setView({ type: 'campaign', id });
           }}
         />
@@ -270,8 +283,14 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
 
   if (view.type === 'campaign') {
     return (
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto max-w-6xl">
         {halted}
+        {notice ? (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+            <p>{notice}</p>
+            <button type="button" aria-label="Скрыть" onClick={() => setNotice('')}><X className="h-4 w-4" /></button>
+          </div>
+        ) : null}
         <CampaignView
           token={token}
           id={view.id}
@@ -300,9 +319,9 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
     <div className="mx-auto max-w-5xl">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-ink-900">Рассылки</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink-900">Рассылки</h1>
           <p className="mt-1 text-sm text-ink-500">
-            Сообщения по группам и умные напоминания, которые ведёт ИИ. Ответы приходят в «Чаты».
+            Выберите формат сообщения для WhatsApp. Ответы родителей появятся в чатах.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -331,22 +350,22 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
                 key={kind}
                 type="button"
                 onClick={() => setView({ type: 'wizard', kind })}
-                className="crm-card flex items-center gap-3 p-4 text-left transition hover:border-brand-300 hover:shadow-md"
+                data-kind={kind} className="campaign-tile crm-card relative flex items-start gap-3 p-5 text-left transition hover:shadow-md sm:flex-col"
               >
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${KIND[kind].tone}`}>
                   <Icon className="h-5 w-5" />
                 </span>
                 <span>
-                  <span className="block text-sm font-semibold text-ink-900">{KIND[kind].label}</span>
-                  <span className="block text-xs text-ink-500">
+                  <span className="mb-1 block pr-4 text-base font-semibold text-ink-900">{KIND[kind].label}</span>
+                  <span className="block pr-2 text-[13px] text-ink-600">
                     {kind === 'BROADCAST'
-                      ? 'шаблон, расписание, повтор'
+                      ? 'Новости, расписание или приглашение. Один раз или по графику.'
                       : kind === 'PAYMENT'
-                        ? 'ИИ напомнит и примет ответы'
-                        : 'подтвердить табель на OQU'}
+                        ? 'ИИ укажет сумму и срок оплаты. Вам останется проверить чек.'
+                        : 'ИИ попросит подтвердить табель за выбранный месяц.'}
                   </span>
                 </span>
-                <Plus className="ml-auto h-4 w-4 text-ink-400" />
+                <Plus className="absolute right-4 top-4 h-5 w-5 text-ink-500" />
               </button>
             );
           })}
@@ -358,11 +377,37 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
       )}
 
       {settings ? (
-        <p className="mb-3 text-xs text-ink-500">
-          Сегодня отправлено {settings.sentToday ?? 0} из {settings.dailyLimit} · отправка с {settings.windowStartHour}:00 до{' '}
-          {settings.windowEndHour}:00 · пауза между сообщениями {settings.minDelaySeconds}–{settings.maxDelaySeconds} с
-        </p>
+        <div className="crm-card mb-3 grid items-center gap-4 px-5 py-4 text-[13px] sm:grid-cols-[2fr_1fr_1fr]">
+          <div>
+            <div className="mb-2 flex justify-between gap-2"><span>Отправлено сегодня</span><strong>{sent} из {settings.dailyLimit}</strong></div>
+            <div className="h-2 overflow-hidden rounded-full bg-ink-100"><div className="h-full rounded-full bg-brand-600" style={{width: Math.min(100, sent * 100 / Math.max(1, settings.dailyLimit))+'%'}}/></div>
+          </div>
+          <div className="sm:pl-5"><p className="text-xs text-ink-500">Часы отправки · Алматы</p><strong>{settings.windowStartHour}:00 – {settings.windowEndHour}:00</strong></div>
+          <div><p className="text-xs text-ink-500">Между сообщениями</p><strong>{settings.minDelaySeconds}–{settings.maxDelaySeconds} с</strong></div>
+        </div>
       ) : null}
+
+      <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-card">
+        <button type="button" onClick={() => setHowOpen((value) => !value)} className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] font-medium text-ink-700">
+          Как это работает?
+          <span className="text-ink-400">{howOpen ? 'скрыть' : 'показать'}</span>
+        </button>
+        {howOpen ? (
+          <ol className="grid gap-3 border-t border-[var(--color-line)] p-4 text-[13px] text-ink-600 sm:grid-cols-4">
+            {[
+              ['1. Кому', 'Вставьте номера столбиком, выберите клиентов или сохранённую группу.'],
+              ['2. Что', 'Обычная рассылка — ваш текст. Оплата и OQU — ИИ сам пишет каждому вежливое личное сообщение.'],
+              ['3. Когда', 'Сразу или по расписанию. Сообщения уходят по очереди в часы отправки с учётом дневного лимита.'],
+              ['4. Ответы', 'Приходят в «Чаты». «Оплатил» / «подписал» — статус меняется сам, напоминания прекращаются.'],
+            ].map(([title, text]) => (
+              <li key={title} className="list-none">
+                <p className="font-semibold text-ink-900">{title}</p>
+                <p className="mt-0.5">{text}</p>
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </div>
 
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
 
@@ -373,14 +418,33 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
       ) : campaigns.length === 0 ? (
         <div className="crm-card p-10 text-center text-sm text-ink-500">
           <Megaphone className="mx-auto mb-3 h-8 w-8 text-ink-300" />
-          Пока нет ни одной рассылки.
+          Пока нет ни одной рассылки. Нажмите одну из кнопок выше — мастер проведёт по шагам.
         </div>
       ) : (
-        <div className="space-y-2">
-          {campaigns.map((campaign) => (
-            <CampaignRow key={campaign.id} campaign={campaign} onOpen={() => setView({ type: 'campaign', id: campaign.id })} />
-          ))}
-        </div>
+        <>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="w-full pb-1 pt-2 text-lg font-semibold">Кампании</h2>
+            <div className="segmented flex-wrap">
+              {([['all', `Все · ${campaigns.length}`], ['attention', `Нужна проверка · ${attentionCampaigns.length}`], ['active', `Активные · ${activeCampaigns.length}`], ['done', `Завершённые · ${doneCampaigns.length}`]] as const).map(([id, label]) => (
+                <button key={id} type="button" data-active={listFilter === id} onClick={() => setListFilter(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input type="search" aria-label="Поиск кампаний" placeholder="Название, тип или статус" className="crm-input sm:!w-64" value={query} onChange={e => setQuery(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            {shown.map((campaign) => (
+              <CampaignRow key={campaign.id} campaign={campaign} onOpen={() => setView({ type: 'campaign', id: campaign.id })} />
+            ))}
+            {shown.length === 0 ? (
+              <p className="crm-card p-6 text-center text-sm text-ink-500">
+                {query ? 'Кампании не найдены.' : listFilter === 'attention' ? 'Все проверки завершены.' : listFilter === 'active' ? 'Сейчас ничего не отправляется.' : 'Завершённых рассылок пока нет.'}
+                <button className="btn btn-ghost btn-sm ml-2" onClick={() => { setQuery(''); setListFilter('all'); }}>Показать все</button>
+              </p>
+            ) : null}
+          </div>
+        </>
       )}
 
       {settingsOpen && settings ? (
@@ -417,10 +481,33 @@ function summaryLine(counts: CampaignSummary['counts'], kind: CampaignKind): str
   return parts.join(' · ');
 }
 
+/** Green — done (оплатил / подтвердил / вручную), blue — sent and waiting, amber — needs a person, red — errors. */
+function CampaignProgress({ campaign }: { campaign: CampaignSummary }) {
+  const n = (status: RecipientStatus) => campaign.counts[status] ?? 0;
+  const total = Math.max(1, campaign.total - n('REMOVED') - n('OPTED_OUT'));
+  const parts = [
+    { value: n('PAID') + n('CONFIRMED') + n('DONE') + (campaign.kind === 'BROADCAST' ? n('SENT') + n('DELIVERED') + n('READ') + n('REPLIED') : 0), cls: 'bg-emerald-500' },
+    { value: campaign.kind === 'BROADCAST' ? 0 : n('SENT') + n('DELIVERED') + n('READ') + n('REPLIED'), cls: 'bg-sky-400' },
+    { value: n('PAID_PENDING') + n('MANAGER') + n('NO_RESPONSE'), cls: 'bg-amber-400' },
+    { value: n('FAILED') + n('STALE'), cls: 'bg-red-400' },
+  ];
+  return (
+    <span className="mt-1.5 flex h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-ink-100">
+      {parts.map((part, index) => part.value ? (
+        <span key={index} className={part.cls} style={{ width: `${(part.value / total) * 100}%` }} />
+      ) : null)}
+    </span>
+  );
+}
+
+function attentionCount({ counts }: CampaignSummary) {
+  return (counts.PAID_PENDING ?? 0) + (counts.NO_RESPONSE ?? 0) + (counts.MANAGER ?? 0) + (counts.FAILED ?? 0) + (counts.STALE ?? 0);
+}
+
 function CampaignRow({ campaign, onOpen }: { campaign: CampaignSummary; onOpen: () => void }) {
   const Icon = KIND[campaign.kind].icon;
   const status = CAMPAIGN_STATUS[campaign.status];
-  const attention = (campaign.counts.PAID_PENDING ?? 0) + (campaign.counts.NO_RESPONSE ?? 0) + (campaign.counts.MANAGER ?? 0);
+  const attention = attentionCount(campaign);
   return (
     <button type="button" onClick={onOpen} className="crm-card flex w-full items-center gap-3 p-3.5 text-left transition hover:shadow-md">
       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white ${KIND[campaign.kind].tone}`}>
@@ -436,6 +523,7 @@ function CampaignRow({ campaign, onOpen }: { campaign: CampaignSummary; onOpen: 
             </span>
           ) : null}
         </span>
+        <CampaignProgress campaign={campaign} />
         <span className="mt-0.5 block truncate text-xs text-ink-500">
           {KIND[campaign.kind].short} · получателей {campaign.total}
           {summaryLine(campaign.counts, campaign.kind) ? ` · ${summaryLine(campaign.counts, campaign.kind)}` : ''}
@@ -758,7 +846,7 @@ function CampaignWizard({
   prefill?: Partial<CampaignInput>;
   settings: BroadcastSettings | null;
   onCancel: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, note: string) => void;
 }) {
   const now = almatyNow();
   const defaultMonth = kind === 'OQU' ? shiftMonth(now.month, -1) : now.month;
@@ -772,9 +860,9 @@ function CampaignWizard({
   const [schedule, setSchedule] = useState<CampaignInput['schedule']>(prefill?.schedule ?? 'NOW');
   const [scheduleDate, setScheduleDate] = useState(now.date);
   const [scheduleTime, setScheduleTime] = useState('10:00');
-  const [scheduleDay, setScheduleDay] = useState(kind === 'BROADCAST' ? 1 : 1);
-  const [interval, setInterval] = useState(String(prefill?.reminderIntervalHours ?? settings?.reminderIntervalHours ?? 48));
-  const [maxReminders, setMaxReminders] = useState(String(prefill?.maxReminders ?? settings?.maxReminders ?? 2));
+  const [scheduleDay, setScheduleDay] = useState(1);
+  const [interval, setInterval] = useState(String(Math.max(12, prefill?.reminderIntervalHours ?? settings?.reminderIntervalHours ?? 48)));
+  const [maxReminders, setMaxReminders] = useState(String(Math.min(3, prefill?.maxReminders ?? settings?.maxReminders ?? 2)));
   const [saveGroup, setSaveGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -802,16 +890,21 @@ function CampaignWizard({
     scheduleTime: schedule === 'NOW' ? null : scheduleTime,
     scheduleDay: schedule === 'MONTHLY' || schedule === 'WEEKLY' ? scheduleDay : null,
     reminderIntervalHours: kind === 'BROADCAST' ? null : Number(interval) || 48,
-    maxReminders: kind === 'BROADCAST' ? null : Math.min(Math.max(Number(maxReminders) || 0, 0), 5),
+    maxReminders: kind === 'BROADCAST' ? null : Math.min(Math.max(Number(maxReminders) || 0, 0), 3),
     recipients: recipients.map(({ optOut: _optOut, ...item }) => item),
     saveAsGroup: saveGroup && groupName.trim() ? groupName.trim() : null,
     sourceCampaignId: prefill?.sourceCampaignId ?? null,
   }), [kind, name, template, amount, dueDate, month, link, schedule, scheduleDate, scheduleTime, scheduleDay,
     interval, maxReminders, recipients, saveGroup, groupName, prefill?.sourceCampaignId]);
 
+  const previewVersion = useRef(0);
+  const [previewError, setPreviewError] = useState('');
   // Plain broadcasts: live preview (template filled in for the chosen person).
   useEffect(() => {
-    if (kind !== 'BROADCAST') return;
+    const version = ++previewVersion.current;
+    setPreview('');
+    setPreviewError('');
+    if (kind !== 'BROADCAST' || !template.trim()) return;
     const timer = window.setTimeout(() => {
       void previewBroadcast(token, {
         kind,
@@ -821,12 +914,14 @@ function CampaignWizard({
         month: input.month,
         link: input.link,
         recipient: previewRecipient,
-      }).then((data) => setPreview(data.text)).catch(() => undefined);
+      }).then(data => { if (version === previewVersion.current) setPreview(data.text); })
+        .catch(() => { if (version === previewVersion.current) setPreviewError('Предпросмотр недоступен. Проверьте текст и получателя.'); });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [kind, template, input.amount, input.dueDate, input.month, input.link, previewRecipient, token]);
+  }, [kind, template, input.amount, input.dueDate, input.month, input.link, previewRecipient, previewLanguage, token]);
 
   async function aiSample() {
+    const version = ++previewVersion.current;
     setPreviewLoading(true);
     try {
       const data = await previewBroadcast(token, {
@@ -837,7 +932,7 @@ function CampaignWizard({
         language: previewLanguage,
         recipient: previewRecipient,
       });
-      setPreview(data.text);
+      if (version === previewVersion.current) setPreview(data.text);
     } catch (err) {
       setError(errorText(err, 'Не удалось получить пример'));
     } finally {
@@ -865,11 +960,23 @@ function CampaignWizard({
     if (!name.trim()) return 'Введите название';
     if (!sendable.length) return 'Добавьте хотя бы одного получателя';
     if (kind === 'BROADCAST' && !template.replace(/\{[^}]*\}/g, '').trim()) return 'Напишите текст сообщения';
+    if (kind === 'BROADCAST') {
+      const keys = Array.from(template.matchAll(/\{\s*([^{}\s]+)\s*\}/gu), match => match[1].toLowerCase());
+      const uses = (...names: string[]) => names.some(key => keys.includes(key));
+      if (uses('дата', 'date') && !dueDate && sendable.some(item => !item.date)) return 'Заполните дату для всех получателей или уберите {дата}';
+      if (uses('сумма', 'amount') && !input.amount && sendable.some(item => !item.amount)) return 'Заполните сумму для всех получателей или уберите {сумма}';
+      if (uses('ссылка', 'link') && !input.link) return 'Добавьте ссылку или уберите {ссылка}';
+      if (uses('месяц', 'month') && !month) return 'Выберите месяц или уберите {месяц}';
+      if (uses('ребёнок', 'ребенок', 'child') && sendable.some(item => !item.childName?.trim())) return 'Укажите имя ребёнка у каждого получателя или уберите {ребёнок}';
+    }
     if (kind === 'PAYMENT') {
       if (!dueDate) return 'Укажите срок оплаты';
       if (!input.amount && recipients.some((item) => !item.amount)) return 'Укажите общую сумму или сумму у каждого получателя';
     }
     if (kind === 'OQU' && !month) return 'Выберите месяц';
+    if (saveGroup && !groupName.trim()) return 'Введите название группы';
+    if (schedule !== 'NOW' && !scheduleTime) return 'Укажите время отправки';
+    if (schedule === 'ONCE' && scheduleDate && Date.parse(scheduleDate+'T'+scheduleTime+':00+05:00') <= Date.now()) return 'Выберите будущее время отправки по Алматы';
     if (schedule === 'ONCE' && !scheduleDate) return 'Укажите дату отправки';
     return null;
   }
@@ -885,11 +992,18 @@ function CampaignWizard({
   }
 
   async function submit() {
+    const problem = validate();
+    if (problem) { setConfirmOpen(false); setError(problem); return; }
     setSubmitting(true);
     try {
       const created = await createCampaign(token, input);
       setConfirmOpen(false);
-      onCreated(created.id);
+      onCreated(
+        created.id,
+        created.skipped
+          ? `${created.skipped} ${plural(created.skipped, 'номер уже ждёт', 'номера уже ждут', 'номеров уже ждут')} в другой активной кампании — им второе напоминание не отправим.`
+          : '',
+      );
     } catch (err) {
       setError(errorText(err, 'Не удалось создать'));
       setConfirmOpen(false);
@@ -899,6 +1013,10 @@ function CampaignWizard({
   }
 
   const Icon = KIND[kind].icon;
+  const timing = schedule === 'NOW' ? 'В ближайшее доступное время' :
+    schedule === 'ONCE' ? scheduleDate.split('-').reverse().join('.') + ' в ' + scheduleTime :
+    schedule === 'WEEKLY' ? 'Каждую неделю · ' + WEEKDAYS[scheduleDay - 1] + ' в ' + scheduleTime :
+    'Каждый месяц · ' + scheduleDay + '-го в ' + scheduleTime;
   const confirmText = schedule === 'NOW'
     ? `Отправить ${sendable.length} ${plural(sendable.length, 'сообщение', 'сообщения', 'сообщений')}? Сообщения уйдут по очереди с паузой ${settings?.minDelaySeconds ?? 20}–${settings?.maxDelaySeconds ?? 60} с, только с ${settings?.windowStartHour ?? 9}:00 до ${settings?.windowEndHour ?? 21}:00, не больше ${settings?.dailyLimit ?? 100} в день.`
     : `Запланировать ${sendable.length} ${plural(sendable.length, 'сообщение', 'сообщения', 'сообщений')}?`;
@@ -958,6 +1076,14 @@ function CampaignWizard({
                   {variable}
                 </button>
               ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-500">
+              Быстрый шаблон
+              {[
+                ['Занятие', 'Здравствуйте, {имя}! Напоминаем о занятии {дата}. Подскажите, получится прийти?'],
+                ['Расписание', 'Здравствуйте, {имя}! Отправляем расписание на {месяц}. Посмотреть его можно по ссылке {ссылка}'],
+                ['Обратная связь', 'Здравствуйте, {имя}! Как прошли занятия? Будем рады узнать, что понравилось и что можно улучшить.'],
+              ].map(([title, body]) => <button key={title} type="button" className="chip" onClick={() => setTemplate(prev => prev.trim() === 'Здравствуйте, {имя}!' || !prev.trim() ? body : prev + '\n' + body)}>{title}</button>)}
             </div>
             <textarea
               ref={templateRef}
@@ -1034,15 +1160,33 @@ function CampaignWizard({
           </label>
         ) : null}
         {kind !== 'BROADCAST' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-ink-600">
-              Повторить, если не ответил, через (часов)
-              <input value={interval} onChange={(e) => setInterval(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="crm-input mt-1" />
-            </label>
-            <label className="block text-xs font-medium text-ink-600">
-              Сколько раз повторить (не больше 2 рекомендуем)
-              <input value={maxReminders} onChange={(e) => setMaxReminders(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="crm-input mt-1" />
-            </label>
+          <div className="space-y-3 rounded-lg bg-ink-50 p-3">
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink-600">Если родитель не ответил, напомнить ещё раз через</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[[24, '1 день'], [48, '2 дня'], [72, '3 дня'], [168, 'неделю']].map(([hours, label]) => (
+                  <button key={hours} type="button" data-active={Number(interval) === hours} onClick={() => setInterval(String(hours))} className="chip">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink-600">Сколько раз напомнить повторно</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[[0, 'не напоминать'], [1, '1 раз'], [2, '2 раза'], [3, '3 раза']].map(([count, label]) => (
+                  <button key={count} type="button" data-active={Number(maxReminders) === count} onClick={() => setMaxReminders(String(count))} className="chip">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[12px] leading-relaxed text-ink-600">
+              {Number(maxReminders) > 0
+                ? `Если родитель молчит, ИИ мягко напомнит ещё ${maxReminders} ${plural(Number(maxReminders), 'раз', 'раза', 'раз')}: ${Array.from({ length: Number(maxReminders) }, (_, i) => `через ${reminderGap(Number(interval) * (i + 1))}`).join(', ')}. Потом статус станет «не ответил».`
+                : 'Повторных напоминаний не будет: если родитель молчит, статус станет «не ответил».'}{' '}
+              Как только родитель ответит «{kind === 'PAYMENT' ? 'оплатил' : 'подписал'}», напоминания прекратятся — во всех кампаниях сразу.
+            </p>
           </div>
         ) : null}
       </section>
@@ -1079,6 +1223,7 @@ function CampaignWizard({
         ) : (
           <p className="text-sm text-ink-500">Добавьте получателей, чтобы увидеть сообщение.</p>
         )}
+        {previewError && <p className="text-sm text-red-600">{previewError}</p>}
         {preview ? (
           <div className="max-w-md whitespace-pre-wrap rounded-2xl rounded-tl-sm bg-emerald-50 px-3.5 py-2.5 text-[14px] leading-relaxed text-ink-900 dark:bg-emerald-950/30">
             {preview}
@@ -1100,14 +1245,14 @@ function CampaignWizard({
             ['ONCE', 'В дату и время'],
             ...(kind === 'BROADCAST' ? [['MONTHLY', 'Каждый месяц'], ['WEEKLY', 'Каждую неделю']] as const : []),
           ] as Array<readonly [CampaignInput['schedule'], string]>).map(([id, label]) => (
-            <button key={id} type="button" data-active={schedule === id} onClick={() => setSchedule(id)} className="chip">
+            <button key={id} type="button" data-active={schedule === id} onClick={() => { setSchedule(id); if (id === 'WEEKLY' && scheduleDay > 7) setScheduleDay(1); }} className="chip">
               {label}
             </button>
           ))}
         </div>
         {schedule === 'ONCE' ? (
           <div className="flex flex-wrap gap-3">
-            <input type="date" value={scheduleDate} onChange={(e) => setScheduleDate(e.target.value)} className="crm-input w-44" />
+            <input type="date" min={now.date} value={scheduleDate} onChange={(e) => setScheduleDate(e.target.value)} className="crm-input w-44" />
             <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} className="crm-input w-32" />
           </div>
         ) : null}
@@ -1136,20 +1281,24 @@ function CampaignWizard({
         </p>
       </section>
 
-      {error ? <p className="text-sm text-red-600">{error}</p> : null}
-
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="crm-card sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-1 z-10 flex flex-wrap items-center justify-end gap-2 p-3 shadow-lg">
+        {error && <p role="alert" className="w-full text-sm text-red-600">{error}</p>}
+        <div className="mr-auto text-[13px]">
+          <strong>Получателей · {sendable.length}</strong>
+          {recipients.length > sendable.length && <span> · Отписались {recipients.length - sendable.length}</span>}
+          <p className="text-xs text-ink-600">{timing} · Алматы</p>
+        </div>
         <button type="button" onClick={onCancel} className="btn btn-secondary">Отмена</button>
         <button type="button" onClick={onSubmit} disabled={submitting} className="btn btn-primary">
           {schedule === 'NOW' ? <MessageSquare className="h-4 w-4" /> : <CalendarClock className="h-4 w-4" />}
-          {schedule === 'NOW' ? 'Отправить сейчас' : 'Запланировать'}
+          Проверить и продолжить
         </button>
       </div>
 
       <ConfirmDialog
         open={confirmOpen}
         title={schedule === 'NOW' ? 'Отправить сейчас?' : 'Запланировать?'}
-        message={confirmText}
+        message={`«${name.trim()}». ${timing} (Алматы). ${confirmText}`}
         confirmLabel={schedule === 'NOW' ? `Отправить ${sendable.length}` : 'Запланировать'}
         danger={false}
         loading={submitting}
@@ -1158,6 +1307,13 @@ function CampaignWizard({
       />
     </div>
   );
+}
+
+function reminderGap(hours: number): string {
+  if (hours % 24 !== 0) return `${hours} ч`;
+  const days = hours / 24;
+  if (days % 7 === 0) return days === 7 ? 'неделю' : `${days / 7} ${plural(days / 7, 'неделю', 'недели', 'недель')}`;
+  return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
 }
 
 function plural(n: number, one: string, few: string, many: string) {
@@ -1188,6 +1344,7 @@ function CampaignView({
   onCopy: (prefill: Partial<CampaignInput>, kind: CampaignKind) => void;
 }) {
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
+  const [recipientQuery, setRecipientQuery] = useState('');
   const [filter, setFilter] = useState<RecipientStatus | 'ALL'>('ALL');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -1222,14 +1379,20 @@ function CampaignView({
   if (!campaign) {
     return (
       <div className="flex justify-center py-16 text-ink-500">
-        {error ? <p className="text-sm text-red-600">{error}</p> : <LoaderCircle className="h-6 w-6 animate-spin" />}
+        {error ? <div className="text-center"><p className="mb-3 text-sm text-red-600">{error}</p><button className="btn btn-secondary" onClick={onBack}>К списку рассылок</button></div> : <LoaderCircle className="h-6 w-6 animate-spin" />}
       </div>
     );
   }
 
   const Icon = KIND[campaign.kind].icon;
   const status = CAMPAIGN_STATUS[campaign.status];
-  const visible = filter === 'ALL' ? campaign.recipients : campaign.recipients.filter((item) => item.status === filter);
+  const term = recipientQuery.trim().toLowerCase();
+  const digits = term.replace(/\D/g, '');
+  const visible = campaign.recipients.filter(item =>
+    (filter === 'ALL' || item.status === filter) &&
+    (!term || [item.parentName, item.childName, item.phone].join(' ').toLowerCase().includes(term)
+      || (digits && item.phone.replace(/\D/g, '').includes(digits))));
+
   const active = campaign.status === 'RUNNING' || campaign.status === 'SCHEDULED';
 
   function copyNextMonth() {
@@ -1341,6 +1504,7 @@ function CampaignView({
       </div>
 
       <div className="mb-3 flex flex-wrap gap-1.5">
+        <input type="search" aria-label="Поиск получателя" className="crm-input sm:!w-64" placeholder="Родитель, ребёнок или телефон" value={recipientQuery} onChange={e => setRecipientQuery(e.target.value)} />
         <button type="button" data-active={filter === 'ALL'} onClick={() => setFilter('ALL')} className="chip">
           Все · {campaign.recipients.length}
         </button>
@@ -1384,7 +1548,7 @@ function CampaignView({
             ))}
             {visible.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-3 py-10 text-center text-ink-400">Нет получателей с таким статусом</td>
+                <td colSpan={4} className="px-3 py-10 text-center text-ink-400">{term ? 'Получатели не найдены' : 'Нет получателей с таким статусом'}</td>
               </tr>
             ) : null}
           </tbody>

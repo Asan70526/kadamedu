@@ -276,7 +276,7 @@ function ChannelBadge({ type, size = 'sm' }: { type?: string | null; size?: 'sm'
 export function WazzupPanel({
   token,
   userId,
-  canSend = true,
+  canSend: permitted = true,
   canAssignLead = false,
   onUnreadChange,
   openChatRequest,
@@ -306,7 +306,18 @@ export function WazzupPanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [active, setActive] = useState<ConversationRow | null>(null);
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draft = selectedId ? drafts[selectedId] ?? '' : '';
+  function setDraft(text: string) {
+    if (selectedId) setDrafts(prev => ({ ...prev, [selectedId]: text }));
+  }
+  function clearSentDraft(id: string) {
+    setDrafts(prev => prev[id] === draft ? { ...prev, [id]: '' } : prev);
+  }
+  const [find, setFind] = useState<string | null>(null);
+  const needle = find?.trim().toLowerCase();
+  const visible = needle ? messages.filter(m => m.text?.toLowerCase().includes(needle)) : messages;
+  const [wall, setWall] = useState(() => window.localStorage.getItem('crm.wall') || 'lagoon');
   const [sending, setSending] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -525,6 +536,7 @@ export function WazzupPanel({
             ...(payload.assignedUserId !== undefined ? { assignedUserId: payload.assignedUserId } : {}),
           };
           if (selectedIdRef.current === payload.id) {
+            setMode(payload.aiEnabled ? 'AI' : 'MANAGER');
             setActive((prev) => (prev ? { ...prev, ...handoff } : prev));
             if (payload.assignedUserId) {
               void fetchConversation(token, payload.id)
@@ -630,6 +642,14 @@ export function WazzupPanel({
       if (prevId && socketRef.current?.connected) {
         socketRef.current.emit('conversation:unsubscribe', { conversationId: prevId });
       }
+      if (prevId !== id) {
+        setFind(null);
+        setActive(null);
+        setMessages([]);
+        setAttachOpen(false);
+        setStickerOpen(false);
+        cancelVoiceRecord();
+      }
       setSelectedId(id);
       selectedIdRef.current = id;
       setProfileOpen(false);
@@ -644,6 +664,7 @@ export function WazzupPanel({
         scrollModeRef.current = { mode: 'bottom', prevHeight: 0 };
         jumpToBottomRef.current = true;
         stickToBottomRef.current = true;
+        setMode(detail.aiEnabled === false ? 'MANAGER' : 'AI');
         setActive(detail);
         setMessages(detail.messages ?? []);
         setHasMore(Boolean(detail.hasMoreMessages));
@@ -652,19 +673,17 @@ export function WazzupPanel({
           prev.map((row) => (row.id === id ? { ...row, unreadCount: 0 } : row)),
         );
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Не удалось открыть диалог');
+        if (selectedIdRef.current === id) { setSelectedId(null); setError(err instanceof Error ? err.message : 'Не удалось открыть диалог'); }
       } finally {
-        setChatLoading(false);
+        if (selectedIdRef.current === id) setChatLoading(false);
       }
     },
     [token],
   );
 
-  // A notification / Telegram link asked for a chat: show the «Менеджер» tab and open it.
+  // Resolve the actual inbox from the conversation, including dashboard links.
   useEffect(() => {
     if (!openChatRequest?.id) return;
-    setMode('MANAGER');
-    window.localStorage.setItem(MODE_KEY, 'MANAGER');
     void openChat(openChatRequest.id);
   }, [openChatRequest?.id, openChatRequest?.nonce, openChat]);
 
@@ -725,6 +744,7 @@ export function WazzupPanel({
   ];
 
   const quickQuery = draft.startsWith('/') ? draft.slice(1) : '';
+  const canSend = permitted && !!active && !chatLoading;
   const showQuick = canSend && (quickOpen || (draft.startsWith('/') && !draft.includes('\n')));
 
   function pickQuickReply(text: string) {
@@ -738,6 +758,8 @@ export function WazzupPanel({
     if (prevId && socketRef.current?.connected) {
       socketRef.current.emit('conversation:unsubscribe', { conversationId: prevId });
     }
+    selectedIdRef.current = null;
+    cancelVoiceRecord();
     setSelectedId(null);
     setActive(null);
     setMessages([]);
@@ -760,11 +782,7 @@ export function WazzupPanel({
       await deleteConversation(token, id);
       setPendingDeleteId(null);
       setItems((prev) => prev.filter((row) => row.id !== id));
-      if (selectedId === id) {
-        setSelectedId(null);
-        setActive(null);
-        setMessages([]);
-      }
+      if (selectedIdRef.current === id) closeChat();
       void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось удалить чат');
@@ -788,10 +806,13 @@ export function WazzupPanel({
     setStickerOpen(false);
     try {
       const result = await sendConversationMessage(token, selectedId, payload);
-      setDraft('');
+      if (payload.text) clearSentDraft(selectedId);
+      void refreshListSilent();
+      if (selectedIdRef.current !== selectedId) return;
+      switchMode('MANAGER');
+      setActive(prev => prev ? { ...prev, aiEnabled: false, aiMode: 'MANUAL' } : prev);
       // Merge by id — socket message.new may arrive first or second.
       setMessages((prev) => mergeMessages(prev, result.messages));
-      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить');
     } finally {
@@ -808,7 +829,8 @@ export function WazzupPanel({
   }
 
   async function onPickFiles(files: FileList | null) {
-    if (!files?.length || !selectedId || !canSend) return;
+    if (!files?.length || !selectedId || !canSend || sendingLockRef.current) return;
+    sendingLockRef.current = true;
     setSending(true);
     setError('');
     setAttachOpen(false);
@@ -827,16 +849,19 @@ export function WazzupPanel({
         text: draft.trim() || undefined,
         attachments,
       });
-      setDraft('');
+      clearSentDraft(selectedId);
+      void refreshListSilent();
+      if (selectedIdRef.current !== selectedId) return;
       setMessages((prev) => mergeMessages(prev, result.messages));
       if (active?.aiEnabled !== false) {
+        switchMode('MANAGER');
         // Writing to the client takes the chat from the AI («Менеджер» tab, autoreply off).
         setActive((prev) => (prev ? { ...prev, aiEnabled: false, aiMode: 'MANUAL' } : prev));
       }
-      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить');
     } finally {
+      sendingLockRef.current = false;
       setSending(false);
     }
   }
@@ -845,7 +870,7 @@ export function WazzupPanel({
     if (!selectedId) return;
     try {
       await takeoverConversation(token, selectedId);
-      await openChat(selectedId);
+      if (selectedIdRef.current === selectedId) await openChat(selectedId);
       void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось перехватить диалог');
@@ -854,6 +879,7 @@ export function WazzupPanel({
 
   function switchMode(next: ChatMode) {
     if (next === mode) return;
+    modeRef.current = next;
     setMode(next);
     window.localStorage.setItem(MODE_KEY, next);
   }
@@ -864,7 +890,9 @@ export function WazzupPanel({
     try {
       await handoffToManager(token, selectedId);
       const detail = await fetchConversation(token, selectedId);
+      if (selectedIdRef.current !== selectedId) return;
       setActive(detail);
+      switchMode('MANAGER');
       setMessages((prev) => mergeMessages(prev, detail.messages ?? []));
       void refreshListSilent();
     } catch (err) {
@@ -879,6 +907,8 @@ export function WazzupPanel({
     setHandoffBusy(true);
     try {
       await returnConversationToAi(token, selectedId);
+      if (selectedIdRef.current !== selectedId) return;
+      switchMode('AI');
       setActive((prev) => (prev
         ? { ...prev, aiEnabled: true, aiMode: 'AUTO', handoffAt: null, handoffReason: null, handoffSummary: null }
         : prev));
@@ -903,6 +933,10 @@ export function WazzupPanel({
     setStickerOpen(false);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (selectedIdRef.current !== selectedId) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       recordStreamRef.current = stream;
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
@@ -917,8 +951,8 @@ export function WazzupPanel({
         if (e.data.size > 0) recordChunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        recordStreamRef.current?.getTracks().forEach((t) => t.stop());
-        recordStreamRef.current = null;
+        stream.getTracks().forEach(t => t.stop());
+        if (recordStreamRef.current === stream) recordStreamRef.current = null;
         void finishVoiceRecord(recorder.mimeType || 'audio/webm');
       };
       mediaRecorderRef.current = recorder;
@@ -937,10 +971,10 @@ export function WazzupPanel({
   function cancelVoiceRecord() {
     const recorder = mediaRecorderRef.current;
     if (!recorder) return;
-    recorder.onstop = () => {
-      recordStreamRef.current?.getTracks().forEach((t) => t.stop());
-      recordStreamRef.current = null;
-    };
+    recorder.onstop = null;
+    recorder.ondataavailable = null;
+    recorder.stream.getTracks().forEach(t => t.stop());
+    recordStreamRef.current = null;
     if (recorder.state !== 'inactive') recorder.stop();
     mediaRecorderRef.current = null;
     recordChunksRef.current = [];
@@ -965,7 +999,8 @@ export function WazzupPanel({
     if (!chunks.length || !selectedId || !canSend) return;
     const cleanMime = (mimeType || 'audio/webm').split(';')[0]?.trim() || 'audio/webm';
     const blob = new Blob(chunks, { type: cleanMime });
-    if (blob.size < 200) return;
+    if (blob.size < 200 || sendingLockRef.current) return;
+    sendingLockRef.current = true;
     setSending(true);
     setError('');
     try {
@@ -984,19 +1019,26 @@ export function WazzupPanel({
           },
         ],
       });
-      setMessages((prev) => mergeMessages(prev, result.messages));
       void refreshListSilent();
+      if (selectedIdRef.current !== selectedId) return;
+      switchMode('MANAGER');
+      setActive(prev => prev ? { ...prev, aiEnabled: false, aiMode: 'MANUAL' } : prev);
+      setMessages((prev) => mergeMessages(prev, result.messages));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить голосовое');
     } finally {
+      sendingLockRef.current = false;
       setSending(false);
     }
   }
 
   useEffect(() => {
     return () => {
+      selectedIdRef.current = null;
       stopRecordTimer();
       if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.onstop = null;
+        recordStreamRef.current?.getTracks().forEach(t => t.stop());
         mediaRecorderRef.current.stop();
       }
     };
@@ -1018,7 +1060,7 @@ export function WazzupPanel({
         </div>
       ) : null}
 
-      <div className="wa-shell grid min-h-0 flex-1 overflow-hidden md:grid-cols-[340px_1fr] lg:grid-cols-[380px_1fr]">
+      <div className="wa-shell grid min-h-0 flex-1 overflow-hidden md:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
         {/* On phones only one pane is shown: the list, or the open chat. */}
         <aside
           className={`wa-panel min-h-0 flex-col border-r border-[var(--color-line)] ${
@@ -1030,6 +1072,14 @@ export function WazzupPanel({
               <h2 className="text-lg font-semibold tracking-tight text-ink-900">
                 Чаты
               </h2>
+              <select aria-label="Фон чата" title="Фон чата" className="rounded-lg border border-line bg-card px-2 py-1 text-xs text-ink-600" value={wall} onChange={event => {
+                setWall(event.target.value);
+                window.localStorage.setItem('crm.wall', event.target.value);
+              }}>
+                <option value="lagoon">Лагуна</option>
+                <option value="sunset">Закат</option>
+                <option value="paper">Бумага</option>
+              </select>
               <span
                 title={live ? 'Новые сообщения приходят мгновенно' : 'Переподключение…'}
                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-400"
@@ -1218,7 +1268,7 @@ export function WazzupPanel({
                               row.unreadCount ? 'font-medium text-ink-800' : 'text-ink-500'
                             }`}
                           >
-                            {row.lastMessagePreview || 'Нет сообщений'}
+                            {drafts[row.id] ? <span className="text-brand-700">Черновик · {drafts[row.id]}</span> : row.lastMessagePreview || 'Нет сообщений'}
                           </span>
                           {row.unreadCount ? (
                             <span className="min-w-[20px] rounded-full bg-brand-600 px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">
@@ -1301,12 +1351,12 @@ export function WazzupPanel({
             selectedId ? 'flex' : 'hidden md:flex'
           }`}
         >
-          <div className="wa-wallpaper pointer-events-none absolute inset-0 opacity-100" />
+          <div data-wall={wall} className="wa-wallpaper pointer-events-none absolute inset-0 opacity-100" />
 
           {!selectedId ? (
             <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <div className="rounded-2xl border border-[var(--color-line)] bg-card p-4">
-                <MessageSquare className="h-7 w-7 text-ink-400" />
+              <div className="rounded-3xl bg-card p-6 shadow-xl shadow-indigo-900/10 -rotate-6">
+                <MessageSquare className="h-10 w-10 text-brand-600" />
               </div>
               <h2 className="mt-4 text-base font-semibold text-ink-900">Выберите диалог</h2>
               <p className="mt-1 max-w-sm text-[13px] text-ink-500">
@@ -1315,7 +1365,7 @@ export function WazzupPanel({
             </div>
           ) : (
             <>
-              <header className="wa-panel-soft relative z-10 flex items-center gap-2 border-b border-[var(--color-line)] px-2 py-2.5 sm:gap-3 sm:px-4">
+              <header className="wa-panel-soft relative z-10 flex flex-wrap items-center gap-2 border-b border-[var(--color-line)] px-2 py-2.5 sm:gap-3 sm:px-4">
                 <button
                   type="button"
                   aria-label="К списку чатов"
@@ -1394,6 +1444,7 @@ export function WazzupPanel({
                     </span>
                   </button>
                 )}
+                <button type="button" className="btn btn-ghost btn-sm" title="Поиск в переписке" aria-label="Поиск в переписке" onClick={() => setFind(find === null ? '' : null)}><Search size={16}/></button>
                 {selectedId ? (
                   <button
                     type="button"
@@ -1407,6 +1458,12 @@ export function WazzupPanel({
                   </button>
                 ) : null}
               </header>
+              {find !== null && <div className="relative z-10 flex items-center gap-2 bg-card px-3 py-2">
+                <input autoFocus type="search" className="crm-input min-w-0 flex-1" placeholder="Поиск по загруженным сообщениям" value={find}
+                  onKeyDown={e => { if (e.key === 'Escape') setFind(null); }} onChange={e => setFind(e.target.value)}/>
+                <span className="text-xs text-ink-500">{visible.length} из {messages.length}</span>
+                <button aria-label="Закрыть поиск" onClick={() => setFind(null)}><X size={18}/></button>
+              </div>}
 
               {active ? (
                 <div
@@ -1422,7 +1479,7 @@ export function WazzupPanel({
                           <span className="font-semibold">Чат у менеджера</span>
                           {active.handoffReason ? ` · ${HANDOFF_REASON[active.handoffReason] ?? active.handoffReason}` : ''}
                           {active.assignedUser ? ` · ведёт ${active.assignedUser.id === userId ? 'вы' : active.assignedUser.name}` : ' · пока никто не взял'}
-                          <span className="text-ink-500"> — ИИ не отвечает клиенту</span>
+                          <span className="hidden sm:inline text-ink-500"> — ИИ не отвечает клиенту</span>
                         </span>
                         {active.handoffSummary ? (
                           <button
@@ -1449,7 +1506,7 @@ export function WazzupPanel({
                       <>
                         <Bot className="h-4 w-4 shrink-0 text-brand-600" />
                         <span className="min-w-0 flex-1 text-ink-600">
-                          Отвечает ИИ-ассистент. Если вы напишете клиенту, чат перейдёт к менеджеру.
+                          Отвечает ИИ<span className="hidden sm:inline">. Если вы напишете клиенту, чат перейдёт к менеджеру.</span>
                         </span>
                         {canSend ? (
                           <button
@@ -1584,16 +1641,16 @@ export function WazzupPanel({
                   <div className="flex justify-center py-20 text-ink-400">
                     <LoaderCircle className="h-6 w-6 animate-spin" />
                   </div>
-                ) : messages.length === 0 ? (
+                ) : visible.length === 0 ? (
                   <div className="flex justify-center py-16">
                     <p className="rounded-lg bg-white/80 px-4 py-2 text-xs text-ink-500 shadow-sm dark:bg-ink-100 dark:text-ink-500">
-                      Нет сообщений в этом диалоге
+                      {needle ? 'В загруженной переписке совпадений нет' : 'Нет сообщений в этом диалоге'}
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg, index) => {
+                  visible.map((msg, index) => {
                     const when = new Date(msg.sentAt || msg.createdAt || '');
-                    const prevMsg = messages[index - 1];
+                    const prevMsg = visible[index - 1];
                     const prevWhen = prevMsg ? new Date(prevMsg.sentAt || prevMsg.createdAt || '') : null;
                     const newDay =
                       !Number.isNaN(when.getTime()) &&
@@ -1622,7 +1679,7 @@ export function WazzupPanel({
                             note
                               ? 'rounded-br-md border border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100'
                               : mine
-                                ? 'wa-bubble-out rounded-br-md'
+                                ? `wa-bubble-out rounded-br-md ${msg.aiGenerated ? 'wa-bubble-ai' : ''}`
                                 : 'wa-bubble-in rounded-bl-md'
                           }`}
                         >
@@ -1685,7 +1742,7 @@ export function WazzupPanel({
                           })}
                           {msg.text ? (
                             <p
-                              className={`whitespace-pre-wrap leading-relaxed ${
+                              className={`whitespace-pre-wrap [overflow-wrap:anywhere] leading-relaxed ${
                                 onlyEmoji ? 'text-4xl leading-none' : 'text-sm'
                               }`}
                             >
@@ -1697,6 +1754,9 @@ export function WazzupPanel({
                               mine && !note ? 'text-white/70' : 'text-ink-400'
                             }`}
                           >
+                            {mine && !note ? (
+                              <span className="font-medium">{msg.aiGenerated ? 'ИИ ·' : 'Менеджер ·'}</span>
+                            ) : null}
                             {formatTime(msg.sentAt || msg.createdAt)}
                             {mine && !note && msg.status === 'PENDING' ? (
                               <span className="flex items-center gap-0.5" title="Ещё не отправлено: уйдёт, когда канал будет в сети">

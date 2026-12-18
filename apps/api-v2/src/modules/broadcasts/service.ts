@@ -801,40 +801,45 @@ export async function handleBroadcastInbound(
     return { type: 'stop', inCampaign: Boolean(ever[0]?.found) };
   }
 
+  // Every open reminder of this parent (this chat, or the same client in another campaign): one
+  // answer «подписал» / «оплатил» closes them all, so no other campaign keeps reminding.
   const rows = await sql<Row[]>`
     SELECT r.*, c.kind, c.amount AS "campaignAmount", c."dueDate", c.month, c.vars AS "campaignVars"
     FROM broadcast_recipients r JOIN broadcast_campaigns c ON c.id = r."campaignId"
-    WHERE r."conversationId" = ${input.conversationId}
+    WHERE (r."conversationId" = ${input.conversationId}
+        OR (${input.clientId}::text IS NOT NULL AND r."clientId" = ${input.clientId}))
       AND c.status <> 'CANCELLED'
       AND r.status IN ${sql(OPEN_STATUSES)}
       AND r."lastSentAt" IS NOT NULL
       AND r."lastSentAt" > NOW() - interval '30 days'
     ORDER BY r."lastSentAt" DESC
-    LIMIT 1
   `;
   const recipient = rows[0];
   if (!recipient) return null;
 
+  const nextStatus = (row: Row): string => {
+    const kindOf = String(row.kind);
+    const current = String(row.status);
+    if (!input.aiEnabled) return 'MANAGER';
+    if (kindOf === 'PAYMENT' && current !== 'PAID_PENDING' && (saysPaid(text) || looksLikeReceipt(text))) return 'PAID_PENDING';
+    if (kindOf === 'OQU' && saysSigned(text)) return 'CONFIRMED';
+    if (['QUEUED', 'SENT', 'DELIVERED', 'READ', 'NO_RESPONSE'].includes(current)) return 'REPLIED';
+    return current;
+  };
   const kind = recipient.kind as BroadcastReplyContext['kind'];
-  let status = String(recipient.status);
-  if (!input.aiEnabled) {
-    status = 'MANAGER';
-  } else if (kind === 'PAYMENT' && status !== 'PAID_PENDING' && (saysPaid(text) || looksLikeReceipt(text))) {
-    status = 'PAID_PENDING';
-  } else if (kind === 'OQU' && saysSigned(text)) {
-    status = 'CONFIRMED';
-  } else if (['QUEUED', 'SENT', 'DELIVERED', 'READ', 'NO_RESPONSE'].includes(status)) {
-    status = 'REPLIED';
+  const status = nextStatus(recipient);
+  for (const row of rows) {
+    const value = nextStatus(row);
+    await sql`
+      UPDATE broadcast_recipients SET status = ${value}, "dueAt" = NULL,
+        "repliedAt" = COALESCE("repliedAt", NOW()),
+        "completedAt" = CASE WHEN ${value} = 'CONFIRMED' THEN NOW() ELSE "completedAt" END,
+        "updatedAt" = NOW()
+      WHERE id = ${String(row.id)}
+    `;
   }
-  await sql`
-    UPDATE broadcast_recipients SET status = ${status}, "dueAt" = NULL,
-      "repliedAt" = COALESCE("repliedAt", NOW()),
-      "completedAt" = CASE WHEN ${status} = 'CONFIRMED' THEN NOW() ELSE "completedAt" END,
-      "updatedAt" = NOW()
-    WHERE id = ${recipient.id}
-  `;
-  // A reminder that was about to go out is not needed any more.
-  await dropUnsentMessages(sql, [recipient.id]);
+  // Reminders that were about to go out are not needed any more.
+  await dropUnsentMessages(sql, rows.map((row) => String(row.id)));
 
   const receipt = await sql<{ found: boolean }[]>`
     SELECT EXISTS (
@@ -870,10 +875,16 @@ export async function handleBroadcastInbound(
 export async function markReplyDone(env: Env, sql: Sql, context: BroadcastReplyContext): Promise<void> {
   const status = context.kind === 'PAYMENT' ? 'PAID_PENDING' : context.kind === 'OQU' ? 'CONFIRMED' : null;
   if (!status) return;
+  // The same kind of reminder in other campaigns of this parent is done too.
   await sql`
-    UPDATE broadcast_recipients SET status = ${status},
-      "completedAt" = CASE WHEN ${status} = 'CONFIRMED' THEN NOW() ELSE "completedAt" END, "updatedAt" = NOW()
-    WHERE id = ${context.recipientId} AND status IN ('REPLIED', 'SENT', 'DELIVERED', 'READ', 'NO_RESPONSE')
+    UPDATE broadcast_recipients r SET status = ${status},
+      "completedAt" = CASE WHEN ${status} = 'CONFIRMED' THEN NOW() ELSE r."completedAt" END, "updatedAt" = NOW()
+    FROM broadcast_campaigns c, broadcast_recipients origin
+    WHERE origin.id = ${context.recipientId}
+      AND c.id = r."campaignId" AND c.kind = ${context.kind}
+      AND (r.id = origin.id OR r."conversationId" = origin."conversationId"
+        OR (origin."clientId" IS NOT NULL AND r."clientId" = origin."clientId"))
+      AND r.status IN ('REPLIED', 'SENT', 'DELIVERED', 'READ', 'NO_RESPONSE')
   `;
   await publishBroadcastUpdate(env, { recipientId: context.recipientId });
 }
@@ -910,7 +921,7 @@ export function reminderPromptBlock(context: BroadcastReplyContext, oquInstructi
       `КОНТЕКСТ: родителю отправлена просьба подтвердить табель посещения за ${formatMonth(context.month) || 'прошлый месяц'}${context.childName ? ` (ребёнок: ${context.childName})` : ''} на сайте OQU Qosymsha ${OQU_URL}. Без подтверждения оплата по ваучеру не производится.`,
       'Ты помогаешь только с этим: не предлагай запись на занятия и не спрашивай возраст, филиал или направление.',
       context.status === 'CONFIRMED'
-        ? 'Родитель сообщил, что подтвердил табель. Коротко и тепло поблагодари.'
+        ? 'Родитель сообщил, что подтвердил табель. Коротко и тепло поблагодари. Если он недоволен повторными напоминаниями — извинись и скажи, что больше напоминать не будем. handoff=false.'
         : 'Если родитель пишет, что подписал или подтвердил, — коротко поблагодари и укажи "campaignDone":true.',
       'На вопросы (как войти, где подписать, не вижу табель, забыл пароль) отвечай просто и коротко, строго по ИНСТРУКЦИИ ПО OQU. Если в инструкции нет ответа — handoff=true, handoffReason="unsure".',
       `ИНСТРУКЦИЯ ПО OQU:\n${oquInstructions.trim() || '(инструкция не заполнена — на вопросы о входе и подписи передавай менеджеру)'}`,

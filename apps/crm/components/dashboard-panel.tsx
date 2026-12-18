@@ -3,9 +3,13 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  ArrowUpRight,
+  ArrowUpRight, Users, Inbox, Wallet, GraduationCap,
   BellRing,
+  Bot,
   CheckCircle2,
+  Headset,
+  Megaphone,
+  MessageCircle,
   ChevronRight,
   LoaderCircle,
   Plus,
@@ -17,6 +21,7 @@ import {
   fetchAiStatus,
   fetchAutomationRules,
   fetchBoard,
+  fetchCampaigns,
   fetchClients,
   fetchConversations,
   fetchConversationStats,
@@ -24,6 +29,7 @@ import {
   fetchSiteCatalog,
   type AiStatusDto,
   type BoardResponse,
+  type CampaignSummary,
   type ConversationRow,
   type ConversationStats,
   type Lead,
@@ -47,11 +53,14 @@ type Tab =
   | 'analytics'
   | 'automation'
   | 'users'
-  | 'integrations';
+  | 'integrations'
+  | 'broadcasts';
 
 type Props = {
   token: string;
   role: string;
+  onOpenCampaign: (id: string) => void;
+  onOpenChat: (id: string) => void;
   onNavigate: (tab: Tab) => void;
 };
 
@@ -142,7 +151,7 @@ function EmptyRow({ children }: { children: React.ReactNode }) {
   return <p className="px-4 py-8 text-center text-[13px] text-ink-400">{children}</p>;
 }
 
-export function DashboardPanel({ token, role, onNavigate }: Props) {
+export function DashboardPanel({ token, role, onNavigate, onOpenChat, onOpenCampaign }: Props) {
   const [board, setBoard] = useState<BoardResponse | null>(null);
   const [clientsTotal, setClientsTotal] = useState<number | null>(null);
   const [convStats, setConvStats] = useState<ConversationStats | null>(null);
@@ -151,6 +160,7 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
   const [aiStatus, setAiStatus] = useState<AiStatusDto | null>(null);
   const [channels, setChannels] = useState<MessagingChannelStatus[]>([]);
   const [automationOn, setAutomationOn] = useState<number | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -185,8 +195,10 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
         fetchAiStatus(token),
         fetchMessagingStatus(token),
         isAdmin ? fetchAutomationRules(token) : Promise.resolve(null),
+        fetchCampaigns(token),
       ]);
-      const [boardR, clientsR, siteR, statsR, chatsR, aiR, channelsR, rulesR] = results;
+      const [boardR, clientsR, siteR, statsR, chatsR, aiR, channelsR, rulesR, campaignsR] = results;
+      if (campaignsR.status === 'fulfilled') setCampaigns(campaignsR.value.items);
       if (boardR.status === 'fulfilled') setBoard(boardR.value);
       else setError(boardR.reason instanceof Error ? boardR.reason.message : 'Не удалось загрузить данные');
       if (clientsR.status === 'fulfilled') setClientsTotal(clientsR.value.total);
@@ -261,15 +273,17 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
           !CLOSED.has(lead.status) &&
           new Date(lead.nextActionAt).getTime() <= endOfDay.getTime(),
       )
-      .sort((a, b) => Date.parse(a.nextActionAt ?? '') - Date.parse(b.nextActionAt ?? ''))
-      .slice(0, 8);
+      .sort((a, b) => Date.parse(a.nextActionAt ?? '') - Date.parse(b.nextActionAt ?? ''));
   }, [leads]);
 
   const newLeads = useMemo(
-    () => leads.filter((lead) => lead.status === 'NEW').slice(0, 8),
-    [leads],
+    () => leads.filter((lead) => lead.status === 'NEW' && !tasks.some(task => task.id === lead.id)),
+    [leads, tasks],
   );
 
+  const queueSize = tasks.length + newLeads.length;
+  const [focus, setFocus] = useState('');
+  const [query, setQuery] = useState('');
   const recentLeads = useMemo(
     () =>
       [...leads]
@@ -285,11 +299,45 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
   const funnelTotal = funnel.reduce((sum, row) => sum + row.count, 0);
 
   const kpis = [
-    { label: 'Лидов в работе', value: inWork, hint: `всего ${total}`, tab: 'leads' as Tab },
-    { label: 'Новые', value: countBy('NEW'), hint: 'ждут первого контакта', tab: 'leads' as Tab },
-    { label: 'Ожидают оплаты', value: awaiting, hint: 'оплата или ваучер', tab: 'leads' as Tab },
-    { label: 'Записаны', value: enrolled, hint: `конверсия ${conversion}%`, tab: 'leads' as Tab },
+    { icon: Users, color: '#4063dd', match: (lead: Lead) => !CLOSED.has(lead.status), label: 'Лидов в работе', value: inWork, hint: `всего ${total}` },
+    { icon: Inbox, color: '#008579', match: (lead: Lead) => lead.status === 'NEW', label: 'Новые', value: countBy('NEW'), hint: 'ждут первого контакта' },
+    { icon: Wallet, color: '#cc730f', match: (lead: Lead) => ['AWAITING_PAYMENT','AWAITING_VOUCHER'].includes(lead.status), label: 'Ожидают оплаты', value: awaiting, hint: 'оплата или ваучер' },
+    { icon: GraduationCap, color: '#8353ce', match: (lead: Lead) => lead.status === 'ENROLLED', label: 'Записаны', value: enrolled, hint: `конверсия ${conversion}%` },
   ];
+
+  const current = kpis.find(item => item.label === focus);
+  const filtered = leads.filter(lead => current?.match(lead) &&
+    [lead.parentName, lead.childName, lead.phone, lead.course?.title, lead.number].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const activeCampaigns = campaigns.filter((item) => ['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+  const needsCheck = campaigns.reduce((sum, item) => sum + (item.counts.PAID_PENDING ?? 0), 0);
+  const attention = [
+    convStats?.managerWaiting
+      ? {
+          key: 'manager', icon: Headset, tab: 'wazzup' as Tab,
+          title: `${convStats.managerWaiting} ${convStats.managerWaiting === 1 ? 'клиент ждёт' : 'клиентов ждут'} менеджера`,
+          hint: convStats.managerOverdue ? `${convStats.managerOverdue} — дольше ${convStats.overdueHours ?? 2} ч` : 'вкладка «Менеджер» в чатах',
+          tone: convStats.managerOverdue
+            ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-100'
+            : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100',
+        }
+      : null,
+    convStats?.unread
+      ? {
+          key: 'unread', icon: MessageCircle, tab: 'wazzup' as Tab,
+          title: `${convStats.unread} непрочитанных`,
+          hint: 'новые сообщения в чатах',
+          tone: 'border-brand-100 bg-brand-50 text-brand-700',
+        }
+      : null,
+    needsCheck
+      ? {
+          key: 'paid', icon: CheckCircle2, tab: 'broadcasts' as Tab,
+          title: `Проверить оплату · ${needsCheck}`,
+          hint: 'Сверьте поступления и отметьте оплату',
+          tone: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100',
+        }
+      : null,
+  ].filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const today = new Date().toLocaleDateString('ru-RU', {
     weekday: 'long',
@@ -299,21 +347,25 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="dash-hero flex flex-wrap items-end justify-between gap-3 rounded-2xl p-5 sm:p-6">
         <div>
-          <p className="text-[13px] capitalize text-ink-400">{today}</p>
-          <h1 className="crm-page-title mt-0.5">{greeting()}</h1>
+          <p className="text-[13px] first-letter:uppercase text-white/85">{today}</p>
+          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-white">{greeting()}</h1>
+          <p className="mt-1 text-[13px] text-white/80">
+            {loading ? 'Загружаю…' : error ? 'Не удалось обновить данные' :
+              <>Задач на сегодня · {queueSize}<span className="hidden sm:inline"> &nbsp; / &nbsp; Чатов у менеджеров · {convStats?.manager ?? '—'}</span></>}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             title="Обновить"
             onClick={() => void loadData(true)}
-            className="btn btn-secondary !w-9 !px-0"
+            className="btn btn-secondary !w-9 !border-white/30 !bg-white/15 !px-0 !text-white hover:!bg-white/25"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
-          <button type="button" onClick={() => setShowQuickLead(true)} className="btn btn-primary">
+          <button type="button" onClick={() => setShowQuickLead(true)} className="btn !bg-white !text-brand-700 hover:!bg-white/90">
             <Plus className="h-4 w-4" />
             Новая заявка
           </button>
@@ -332,18 +384,47 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
         </p>
       ) : null}
 
+      {total > leads.length && <p className="crm-muted">Задачи и списки составлены по {leads.length} из {total} заявок. Для поиска по всей базе откройте <LinkButton onClick={() => onNavigate('leads')}>Лиды</LinkButton></p>}
+      {/* What needs a person right now */}
+      {!loading && attention.length ? (
+        <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,290px),1fr))]">
+          {attention.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onNavigate(item.tab)}
+                className={`crm-card crm-card-interactive flex items-center gap-3 p-3.5 text-left ${item.tone}`}
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/70 dark:bg-black/20">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold">{item.title}</span>
+                  <span className="block truncate text-xs opacity-80">{item.hint}</span>
+                </span>
+                <ChevronRight className="ml-auto h-4 w-4 shrink-0 opacity-60" />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       {/* Key numbers */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map((kpi) => (
           <button
             key={kpi.label}
             type="button"
-            onClick={() => onNavigate(kpi.tab)}
-            className="crm-card crm-card-interactive group p-4 text-left"
+            aria-pressed={focus === kpi.label}
+            onClick={() => { setQuery(''); setFocus(focus === kpi.label ? '' : kpi.label); }}
+            className="crm-card crm-card-interactive group relative p-4 text-left aria-pressed:ring-2 aria-pressed:ring-brand-500"
           >
             <div className="flex items-center justify-between">
-              <p className="crm-label">{kpi.label}</p>
-              <ArrowUpRight className="h-3.5 w-3.5 text-ink-300 transition group-hover:text-ink-600" />
+              <span className="absolute right-4 top-4 hidden rounded-xl p-2.5 sm:block" style={{color:kpi.color, background:kpi.color+'18'}}><kpi.icon size={21}/></span>
+              <p className="text-[13px] font-medium text-ink-600">{kpi.label}</p>
+              <ArrowUpRight className="h-3.5 w-3.5 text-ink-300 sm:hidden" />
             </div>
             {loading ? (
               <div className="skeleton mt-3 h-7 w-12" />
@@ -352,57 +433,28 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
                 {kpi.value}
               </p>
             )}
-            <p className="mt-2 text-xs text-ink-400">{kpi.hint}</p>
+            <p className="mt-2 text-xs text-ink-500">{kpi.hint}</p>
           </button>
         ))}
       </div>
 
-      {/* Funnel */}
-      <Section title="Воронка" action={<LinkButton onClick={() => onNavigate('leads')}>Канбан</LinkButton>}>
-        <div className="px-4 py-4">
-          {loading ? (
-            <div className="skeleton h-2.5 w-full" />
-          ) : (
-            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-ink-100">
-              {funnelTotal > 0
-                ? funnel
-                    .filter((row) => row.count > 0)
-                    .map((row) => (
-                      <div
-                        key={row.status}
-                        title={`${statusLabel(row.status)}: ${row.count}`}
-                        style={{
-                          width: `${(row.count / funnelTotal) * 100}%`,
-                          background: statusColor(row.status),
-                        }}
-                        className="h-full border-r-2 border-card last:border-r-0"
-                      />
-                    ))
-                : null}
-            </div>
-          )}
-          <div className="mt-3.5 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 lg:grid-cols-6">
-            {funnel.map((row) => (
-              <div key={row.status} className="flex items-center justify-between gap-2 text-[13px]">
-                <span className="flex min-w-0 items-center gap-2 text-ink-600">
-                  <span className="status-dot" style={{ background: statusColor(row.status) }} />
-                  <span className="truncate">{statusLabel(row.status)}</span>
-                </span>
-                <span className="tabular font-medium text-ink-900">{row.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </Section>
-
+      {current && (
+        <Section title={focus} action={<button className="btn btn-ghost btn-sm" onClick={() => setFocus('')} aria-label="Закрыть список"><X size={16}/></button>}>
+          <div className="p-3"><input className="crm-input" placeholder="Имя, телефон, курс или номер заявки" value={query} onChange={e => setQuery(e.target.value)}/></div>
+          <ul className="max-h-64 overflow-auto">
+            {filtered.map(lead => <TaskRow key={lead.id} lead={lead} onOpen={() => setOpenLeadId(lead.id)} meta={statusLabel(lead.status)} />)}
+          </ul>
+          {!filtered.length && <EmptyRow>{query ? 'Ничего не найдено' : 'Здесь пока нет заявок'}</EmptyRow>}
+        </Section>
+      )}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-5">
           {/* Today */}
           <Section
             title="Задачи на сегодня"
             action={
-              tasks.length ? (
-                <span className="count-pill">{tasks.length}</span>
+              queueSize ? (
+                <span className="count-pill">{queueSize}</span>
               ) : null
             }
           >
@@ -414,7 +466,7 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
             ) : tasks.length === 0 && newLeads.length === 0 ? (
               <EmptyRow>На сегодня всё сделано. Новые касания появятся здесь.</EmptyRow>
             ) : (
-              <ul className="divide-y divide-[var(--color-line)]">
+              <ul className="max-h-72 divide-y divide-[var(--color-line)] overflow-auto">
                 {tasks.map((lead) => {
                   const due = dueLabel(lead.nextActionAt as string);
                   return (
@@ -432,7 +484,6 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
                   );
                 })}
                 {newLeads
-                  .filter((lead) => !tasks.some((task) => task.id === lead.id))
                   .map((lead) => (
                     <TaskRow
                       key={lead.id}
@@ -501,6 +552,19 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
         </div>
 
         <div className="flex min-w-0 flex-col gap-5">
+          <Section title="Воронка заявок" action={<LinkButton onClick={() => onNavigate('leads')}>Канбан</LinkButton>}>
+            <div className="space-y-3 p-4">
+              {funnel.map(row => (
+                <div key={row.status} className="grid grid-cols-[100px_1fr_32px] items-center gap-2 text-[13px]">
+                  <span className="truncate text-ink-600">{statusLabel(row.status)}</span>
+                  <div className="h-2 overflow-hidden rounded-full bg-ink-100">
+                    <div className="h-full rounded-full" style={{width: (100 * row.count / (funnelTotal || 1))+'%', background: statusColor(row.status)}} />
+                  </div>
+                  <strong className="text-right tabular-nums">{row.count}</strong>
+                </div>
+              ))}
+            </div>
+          </Section>
           {/* Chats */}
           <Section
             title="Диалоги"
@@ -515,6 +579,20 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
               </div>
             }
           >
+            {!loading && convStats ? (
+              <div className="grid grid-cols-2 gap-2 border-b border-[var(--color-line)] p-3">
+                <div className="flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-violet-900 dark:bg-violet-950/30 dark:text-violet-100">
+                  <Bot className="h-4 w-4" />
+                  <span className="text-[13px]">ИИ ведёт</span>
+                  <span className="tabular ml-auto font-semibold">{convStats.ai ?? 0}</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                  <Headset className="h-4 w-4" />
+                  <span className="text-[13px]">У менеджера</span>
+                  <span className="tabular ml-auto font-semibold">{convStats.manager ?? 0}</span>
+                </div>
+              </div>
+            ) : null}
             {loading ? (
               <div className="space-y-2 p-4">
                 <div className="skeleton h-10" />
@@ -528,7 +606,7 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
                   <li key={chat.id}>
                     <button
                       type="button"
-                      onClick={() => onNavigate('wazzup')}
+                      onClick={() => onOpenChat(chat.id)}
                       className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-ink-50"
                     >
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-100 text-xs font-semibold text-ink-600">
@@ -555,6 +633,40 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
                     </button>
                   </li>
                 ))}
+              </ul>
+            )}
+          </Section>
+
+          {/* Broadcasts */}
+          <Section title="Рассылки" action={<LinkButton onClick={() => onNavigate('broadcasts')}>Открыть</LinkButton>}>
+            {loading ? (
+              <div className="p-4"><div className="skeleton h-10" /></div>
+            ) : activeCampaigns.length === 0 ? (
+              <div className="flex items-center gap-3 px-4 py-4 text-[13px] text-ink-500">
+                <Megaphone className="h-5 w-5 text-ink-300" />
+                Сейчас ничего не рассылается.
+              </div>
+            ) : (
+              <ul className="divide-y divide-[var(--color-line)]">
+                {activeCampaigns.slice(0, 4).map((item) => {
+                  const done = (item.counts.PAID ?? 0) + (item.counts.CONFIRMED ?? 0) + (item.counts.DONE ?? 0);
+                  const sent = item.total - (item.counts.QUEUED ?? 0) - (item.counts.REMOVED ?? 0);
+                  const base = Math.max(1, item.total - (item.counts.REMOVED ?? 0));
+                  return (
+                    <li key={item.id}>
+                      <button type="button" onClick={() => onOpenCampaign(item.id)} className="block w-full px-4 py-2.5 text-left hover:bg-ink-50">
+                        <span className="flex items-center justify-between gap-2 text-[13px]">
+                          <span className="truncate font-medium text-ink-900">{item.name}</span>
+                          <span className="tabular shrink-0 text-xs text-ink-500">{item.kind === 'BROADCAST' ? `${sent}/${base}` : `${done}/${base} готово`}</span>
+                        </span>
+                        <span className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-100">
+                          <span className="bg-emerald-500" style={{ width: `${(done / base) * 100}%` }} />
+                          <span className="bg-sky-400" style={{ width: `${(Math.max(0, sent - done) / base) * 100}%` }} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Section>
