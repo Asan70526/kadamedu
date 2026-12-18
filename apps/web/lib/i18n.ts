@@ -118,7 +118,7 @@ const ru = {
     subtitle:
       'Развиваем интеллект, логику, уверенность и современные навыки детей. Подберём направление с учётом возраста и интересов ребёнка. Обучение — 20 000 ₸/мес. Ваучер OQU — только на английский и программирование.',
     primaryCta: 'Оставить заявку',
-    secondaryCta: 'Смотреть программы',
+    secondaryCta: 'Все направления',
     heroNote: 'Заявка занимает около минуты. Подберём направление и ответим по филиалу и записи.',
     values: [
       { title: 'Подбор по возрасту', text: 'Сначала уточняем возраст и опыт ребёнка, затем предлагаем направление и группу.' },
@@ -516,7 +516,7 @@ const kk: typeof ru = {
     subtitle:
       'Балалардың интеллектін, логикасын, сенімділігін және заманауи дағдыларын дамытамыз. Жасы мен қызығушылығына қарай бағыт таңдаймыз. Оқу — айына 20 000 ₸. OQU ваучері тек ағылшын және бағдарламалауға.',
     primaryCta: 'Өтінім қалдыру',
-    secondaryCta: 'Бағдарламаларды көру',
+    secondaryCta: 'Барлық бағыттар',
     heroNote: 'Өтінім шамамен бір минут алады. Бағытты таңдап, филиал бойынша жауап береміз.',
     values: [
       { title: 'Жасқа қарай таңдау', text: 'Алдымен баланың жасы мен тәжірибесін нақтылап, содан кейін бағыт пен топ ұсынамыз.' },
@@ -942,7 +942,7 @@ const en: typeof ru = {
     subtitle:
       'We develop children’s intellect, logic, confidence and modern skills. We match a direction to age and interests. Tuition is 20,000 ₸/month. An OQU voucher applies only to English and programming.',
     primaryCta: 'Leave a request',
-    secondaryCta: 'Browse programmes',
+    secondaryCta: 'Explore all courses',
     heroNote: 'A request takes about a minute. We will help choose a direction and answer about the branch.',
     values: [
       {
