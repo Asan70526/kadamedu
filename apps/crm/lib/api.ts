@@ -768,7 +768,7 @@ export async function fetchChannels(token: string): Promise<ChannelRow[]> {
 
 export type MessagingChannelStatus = {
   type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM';
-  provider: 'baileys' | 'gramjs' | 'meta' | 'whatsapp-cloud' | 'telegram-bot' | null;
+  provider: 'baileys' | 'gramjs' | 'meta' | 'whatsapp-cloud' | 'telegram-bot' | 'ig-bridge' | null;
   state: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'ERROR';
   statusMessage: string | null;
   accountLabel: string | null;
@@ -781,6 +781,30 @@ export type MessagingChannelStatus = {
   qrDataUrl?: string | null;
   /** WhatsApp only: the office computer that holds the WhatsApp session (wa-bridge). */
   bridge?: WhatsAppBridgeInfo;
+  /** Instagram only: the office computer that holds the Instagram session (ig-bridge). */
+  igBridge?: InstagramBridgeInfo;
+};
+
+export type InstagramBridgeState =
+  | 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'NEED_CODE' | 'NEED_APPROVAL'
+  | 'BLOCKED' | 'SESSION_EXPIRED' | 'LOGGED_OUT' | 'LOGIN_FAILED';
+
+export type InstagramBridgeInfo = {
+  online: boolean;
+  state: InstagramBridgeState;
+  username?: string | null;
+  codeMethod?: string | null;
+  codeHint?: string | null;
+  approvalNumber?: string | null;
+  message?: string | null;
+  retryAt?: number | null;
+  updatedAt: string;
+};
+
+export type InstagramBridgeDetails = InstagramBridgeInfo & {
+  hourlyLimit: number;
+  sentLastHour: number;
+  queued: number;
 };
 
 export type WhatsAppBridgeState = 'QR' | 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'LOGGED_OUT';
@@ -1525,5 +1549,36 @@ export async function saveOquInstructions(token: string, text: string) {
     method: 'PUT',
     token,
     body: JSON.stringify({ text }),
+  });
+}
+
+// --- Instagram through the office computer (ig-bridge) -------------------------------------------
+
+export async function fetchInstagramBridge(token: string) {
+  return api<InstagramBridgeDetails>('/messaging/instagram/bridge', { token });
+}
+
+/** The password goes to the office computer once and is not stored. */
+export async function instagramLogin(token: string, username: string, password: string) {
+  return api<{ ok: true }>('/messaging/instagram/login', { token, method: 'POST', body: JSON.stringify({ username, password }) });
+}
+
+export async function instagramCode(token: string, code: string) {
+  return api<{ ok: true }>('/messaging/instagram/code', { token, method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export async function instagramApproved(token: string) {
+  return api<{ ok: true }>('/messaging/instagram/approved', { token, method: 'POST', body: '{}' });
+}
+
+export async function instagramRetry(token: string) {
+  return api<{ ok: true }>('/messaging/instagram/retry', { token, method: 'POST', body: '{}' });
+}
+
+export async function saveInstagramHourlyLimit(token: string, hourlyLimit: number) {
+  return api<{ ok: true; hourlyLimit: number }>('/messaging/instagram/settings', {
+    token,
+    method: 'PUT',
+    body: JSON.stringify({ hourlyLimit }),
   });
 }

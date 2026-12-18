@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { connectRealtime, type RealtimeSocket } from '@/lib/realtime';
+import { InstagramBridgeBox, instagramStateLabel } from '@/components/instagram-bridge-box';
 import {
   connectMessaging,
   disconnectMessaging,
@@ -31,6 +32,12 @@ import { launchWhatsAppCoexistenceOnboarding } from '@/lib/whatsapp-coexistence'
  * (Coexistence) flow is kept in the code but hidden until Meta approves the app.
  */
 const WHATSAPP_COEXISTENCE_ENABLED = false;
+
+/**
+ * Instagram is connected by login and password through the office computer (ig-bridge). The Meta
+ * OAuth flow is kept in the code but hidden: Meta blocked the app («API access blocked»).
+ */
+const INSTAGRAM_META_ENABLED = false;
 
 const BRIDGE_OFFLINE_TEXT =
   'Компьютер с WhatsApp выключен или не в сети. Старые чаты доступны, новые сообщения придут после включения.';
@@ -58,8 +65,9 @@ const HELP: Record<string, string> = {
   WHATSAPP:
     'WhatsApp работает через компьютер в офисе: сообщения клиентов приходят в «Чаты», ответы уходят с вашего номера. Телефон продолжает работать как обычно.',
   TELEGRAM: 'Сообщения боту приходят в «Чаты», ответы уходят от имени бота.',
-  INSTAGRAM:
-    'Сообщения из Direct бизнес-аккаунта приходят в «Чаты». Подключить другой аккаунт можно только через вход Meta, когда приложение Meta снова работает.',
+  INSTAGRAM: INSTAGRAM_META_ENABLED
+    ? 'Сообщения из Direct бизнес-аккаунта приходят в «Чаты». Подключить другой аккаунт можно только через вход Meta, когда приложение Meta снова работает.'
+    : 'Instagram работает через компьютер в офисе: сообщения из Direct и «Запросов» приходят в «Чаты», ответы ИИ и менеджеров уходят из вашего аккаунта. В рассылках Instagram не участвует.',
 };
 
 function stateLabel(state: MessagingChannelStatus['state']) {
@@ -257,6 +265,11 @@ export function IntegrationsPanel({ token }: Props) {
         else await startWhatsAppQr('connect');
         return;
       }
+      if (type === 'INSTAGRAM' && !INSTAGRAM_META_ENABLED) {
+        // Login form (логин и пароль) is inside the Instagram block.
+        setOpen('INSTAGRAM');
+        return;
+      }
       const result = await connectMessaging(token, type);
       if (result.mode === 'whatsapp_coexistence_embedded_signup') {
         await runWhatsAppCoexistence();
@@ -312,6 +325,12 @@ export function IntegrationsPanel({ token }: Props) {
     if (
       type === 'WHATSAPP'
       && !window.confirm('Отключить WhatsApp? Компьютер выйдет из WhatsApp, для нового подключения понадобится QR-код. Старые чаты останутся.')
+    ) {
+      return;
+    }
+    if (
+      type === 'INSTAGRAM'
+      && !window.confirm('Отключить Instagram? Компьютер выйдет из аккаунта и удалит сессию, для нового подключения понадобятся логин и пароль. Старые чаты останутся.')
     ) {
       return;
     }
@@ -391,7 +410,12 @@ export function IntegrationsPanel({ token }: Props) {
           const isBusy = busy === row.type;
           const expanded = open === row.type;
           const isWa = row.type === 'WHATSAPP';
-          const bridgeOffline = isWa && row.bridge ? !row.bridge.online : false;
+          const isIgBridge = row.type === 'INSTAGRAM' && !INSTAGRAM_META_ENABLED;
+          const bridgeOffline = isWa && row.bridge
+            ? !row.bridge.online
+            : isIgBridge && row.igBridge
+              ? !row.igBridge.online
+              : false;
           const dot =
             connected && bridgeOffline
               ? 'bg-amber-500'
@@ -413,9 +437,13 @@ export function IntegrationsPanel({ token }: Props) {
                   <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-ink-500">
                     <span className={`status-dot ${dot}`} />
                     <span className="truncate">
-                      {isWa && waLinking && !connected ? 'Ожидание QR-кода' : stateLabel(row.state)}
+                      {isWa && waLinking && !connected
+                        ? 'Ожидание QR-кода'
+                        : isIgBridge && row.igBridge
+                          ? instagramStateLabel(row.igBridge, Boolean(row.channelId))
+                          : stateLabel(row.state)}
                       {connected && row.accountLabel ? ` · ${row.accountLabel}` : ''}
-                      {connected && bridgeOffline ? ' · компьютер не в сети' : ''}
+                      {connected && bridgeOffline && !isIgBridge ? ' · компьютер не в сети' : ''}
                     </span>
                   </p>
                 </div>
@@ -438,7 +466,7 @@ export function IntegrationsPanel({ token }: Props) {
                       className="btn btn-primary btn-sm"
                     >
                       {isBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
-                      Подключить
+                      {isIgBridge ? 'Войти' : 'Подключить'}
                     </button>
                   )}
                   <button
@@ -464,7 +492,11 @@ export function IntegrationsPanel({ token }: Props) {
                       link={waLink}
                     />
                   ) : null}
-                  {(row.type === 'WHATSAPP' && !connected && WHATSAPP_COEXISTENCE_ENABLED) || row.type === 'INSTAGRAM' ? (
+                  {isIgBridge ? (
+                    <InstagramBridgeBox token={token} connected={connected} onChanged={() => void load()} />
+                  ) : null}
+                  {(row.type === 'WHATSAPP' && !connected && WHATSAPP_COEXISTENCE_ENABLED)
+                  || (row.type === 'INSTAGRAM' && INSTAGRAM_META_ENABLED) ? (
                     <div className="rounded-lg border border-[var(--color-line)] bg-ink-50 p-3">
                       <p className="font-medium text-ink-800">
                         Facebook пишет «Функция недоступна» или сообщения не приходят?
@@ -495,7 +527,7 @@ export function IntegrationsPanel({ token }: Props) {
                       </ol>
                     </div>
                   ) : null}
-                  {connected ? (
+                  {connected && !isIgBridge ? (
                     <button
                       type="button"
                       disabled={isBusy}

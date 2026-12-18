@@ -3,14 +3,20 @@ import type { JWTVerifyGetKey } from 'jose';
 import { z } from 'zod';
 import { withSql } from '../../db/client';
 import type { AppEnv } from '../../env';
-import { forbidden, serviceUnavailable, unauthorized, validationError } from '../../lib/errors';
+import { conflict, forbidden, serviceUnavailable, unauthorized, validationError } from '../../lib/errors';
 import { getWaitUntil } from '../../lib/execution';
 import { createAuthRequired } from '../../middleware/auth';
 import { requirePermission } from '../../middleware/permission';
 import { encryptCredentials, type WhatsAppCloudCredentials } from './credentials';
 import type { MessagingQueueBody } from './queue';
-import { getBridgeStatus, sendBridgeCommand } from '../realtime/durable-object';
+import {
+  getBridgeStatus,
+  getIgBridgeStatus,
+  sendBridgeCommand,
+  sendIgBridgeCommand,
+} from '../realtime/durable-object';
 import { BRIDGE_PROVIDER } from './wa-bridge';
+import { IG_BRIDGE_PROVIDER, countIgSentLastHour, loadIgHourlyLimit } from './ig-bridge';
 import {
   coexistenceSignupConfig,
   exchangeEmbeddedSignupCode,
@@ -28,6 +34,13 @@ const coexistenceCompleteSchema = z.object({
   dialogRedirectUri: z.string().trim().url().max(4096).optional(),
 });
 
+const igLoginSchema = z.object({
+  username: z.string().trim().min(1).max(100),
+  password: z.string().min(1).max(200),
+});
+const igCodeSchema = z.object({ code: z.string().trim().min(4).max(12) });
+const igSettingsSchema = z.object({ hourlyLimit: z.coerce.number().int().min(1).max(200) });
+
 const messagingTypeSchema = z.object({
   type: z.enum(['WHATSAPP', 'TELEGRAM', 'INSTAGRAM']),
 });
@@ -37,7 +50,9 @@ const PROVIDER_BY_TYPE = {
   // WhatsApp runs through the office computer (wa-bridge, QR). Coexistence code is kept but unused.
   WHATSAPP: 'baileys',
   TELEGRAM: 'telegram-bot',
-  INSTAGRAM: 'meta',
+  // Instagram runs through the office computer (ig-bridge, login + password). The Meta OAuth
+  // code is kept but hidden: Meta blocked the app («API access blocked»).
+  INSTAGRAM: 'ig-bridge',
 } as const;
 
 /**
@@ -241,7 +256,7 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
         SELECT id, type::text AS type, name, status::text AS status, "statusMessage",
           "accountLabel", provider, "externalChannelId", "isActive"
         FROM channels
-        WHERE provider IN ('baileys', 'telegram-bot', 'meta')
+        WHERE provider IN ('baileys', 'telegram-bot', 'meta', 'ig-bridge')
           AND ${cacheBust}::bigint > 0
         ORDER BY "createdAt" ASC
       `;
@@ -252,7 +267,7 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
         (row) => row.type === 'TELEGRAM' && row.provider === 'telegram-bot' && row.isActive,
       );
       const instagramChannel = channels.find(
-        (row) => row.type === 'INSTAGRAM' && row.provider === 'meta' && row.isActive,
+        (row) => row.type === 'INSTAGRAM' && row.provider === IG_BRIDGE_PROVIDER && row.isActive,
       );
       const switchedOff = (type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM') =>
         channels.some((row) => row.type === type && row.provider === PROVIDER_BY_TYPE[type] && !row.isActive)
@@ -303,7 +318,18 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       };
 
       void whatsappConfigured;
+      void instagramWebhookConfigured;
       const bridge = await getBridgeStatus(c.env);
+      const igBridge = await getIgBridgeStatus(c.env);
+      const instagramState = instagramChannel && igBridge.state === 'CONNECTED'
+        ? 'CONNECTED'
+        : igBridge.online && ['CONNECTING', 'NEED_CODE', 'NEED_APPROVAL'].includes(igBridge.state)
+          ? 'CONNECTING'
+          : instagramChannel && ['BLOCKED', 'SESSION_EXPIRED'].includes(igBridge.state)
+            ? 'ERROR'
+            : instagramChannel
+              ? 'CONNECTED'
+              : 'DISCONNECTED';
       const whatsappState = whatsappChannel
         ? 'CONNECTED'
         : bridge.online && (bridge.state === 'QR' || bridge.state === 'CONNECTING')
@@ -342,19 +368,22 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
               : 'Задайте TELEGRAM_BOT_TOKEN и TELEGRAM_WEBHOOK_SECRET в Worker secrets.',
             false,
           ),
-          statusFor(
-            'INSTAGRAM',
-            instagramWebhookConfigured,
-            'meta',
-            instagramChannel,
-            instagramWebhookConfigured
-              ? 'Meta Graph API webhook сохранён. OAuth и исходящая отправка остаются на прежнем API пути.'
-              : 'Для Meta webhook задайте META_APP_SECRET и META_WEBHOOK_VERIFY_TOKEN.',
-            false,
-          ),
+          {
+            type: 'INSTAGRAM',
+            provider: IG_BRIDGE_PROVIDER,
+            state: instagramState,
+            statusMessage: igBridge.state,
+            accountLabel: instagramChannel?.accountLabel ?? (igBridge.username ? `@${igBridge.username}` : null),
+            channelId: instagramChannel?.id ?? null,
+            qrSupported: false,
+            oauthSupported: false,
+            ready: Boolean(instagramChannel) && igBridge.online && igBridge.state === 'CONNECTED',
+            hint: 'Instagram через компьютер в офисе: вход по логину и паролю аккаунта.',
+            igBridge,
+          },
         ],
         disclaimer:
-          'WhatsApp — QR через компьютер в офисе (wa-bridge). Telegram — Bot API. Instagram — Meta Graph.',
+          'WhatsApp — QR через компьютер в офисе (wa-bridge). Telegram — Bot API. Instagram — вход через компьютер в офисе (ig-bridge).',
       });
     }),
   );
@@ -500,6 +529,11 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       const { delivered } = await sendBridgeCommand(c.env, 'start');
       return c.json({ mode: 'whatsapp_bridge_qr', channelId: null, bridgeOnline: delivered });
     }
+    if (body.data.type === 'INSTAGRAM') {
+      // Login and password are typed in the CRM form (POST /messaging/instagram/login).
+      const ig = await getIgBridgeStatus(c.env);
+      return c.json({ mode: 'instagram_bridge_login', channelId: null, bridgeOnline: ig.online });
+    }
     const channelId = await reactivateChannel(c.env, getWaitUntil(c), body.data.type);
     return c.json({ ok: true, channelId });
   });
@@ -511,6 +545,11 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       // Forget the current link and show a fresh QR (e.g. to connect another number).
       const { delivered } = await sendBridgeCommand(c.env, 'relogin');
       return c.json({ mode: 'whatsapp_bridge_qr', channelId: null, bridgeOnline: delivered });
+    }
+    if (body.data.type === 'INSTAGRAM') {
+      // Check the saved session again (after a block or «Я подтвердил» it resumes without a password).
+      const { delivered } = await sendIgBridgeCommand(c.env, { action: 'retry' });
+      return c.json({ mode: 'instagram_bridge_login', channelId: null, bridgeOnline: delivered });
     }
     const channelId = await reactivateChannel(c.env, getWaitUntil(c), body.data.type);
     return c.json({ ok: true, channelId });
@@ -524,6 +563,10 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
     if (type === 'WHATSAPP') {
       // Log the linked device out on the office computer (runs when it is back online if it is off).
       await sendBridgeCommand(c.env, 'logout');
+    }
+    if (type === 'INSTAGRAM') {
+      // Log out on the office computer and delete the session there (runs when it is back online).
+      await sendIgBridgeCommand(c.env, { action: 'logout' });
     }
     // The CRM stops taking this messenger's messages; the bot / account itself is untouched.
     await withSql(c.env, getWaitUntil(c), async (sql) => {
@@ -549,6 +592,80 @@ export function createMessagingRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       updatedAt: bridge.updatedAt,
     });
   });
+  // --- Instagram through the office computer (ig-bridge) ----------------------------------------
+
+  const igOnline = async (env: Env) => {
+    const status = await getIgBridgeStatus(env);
+    if (!status.online) {
+      throw conflict('Компьютер с Instagram-мостом выключен или не в сети. Включите его и попробуйте снова.');
+    }
+  };
+
+  routes.get('/messaging/instagram/bridge', auth, requirePermission('integrations:manage'), async (c) => {
+    const status = await getIgBridgeStatus(c.env);
+    const stats = await withSql(c.env, getWaitUntil(c), async (sql) => {
+      const queued = await sql<{ count: number }[]>`
+        SELECT count(*)::int AS count
+        FROM messages m JOIN channels ch ON ch.id = m."channelId"
+        WHERE ch.provider = ${IG_BRIDGE_PROVIDER} AND m.status = 'PENDING'::"MessageStatus"
+          AND m.direction = 'OUTBOUND'::"MessageDirection" AND m."isInternalNote" = FALSE
+          AND ${Date.now()}::bigint > 0
+      `;
+      return {
+        hourlyLimit: await loadIgHourlyLimit(sql),
+        sentLastHour: await countIgSentLastHour(sql),
+        queued: queued[0]?.count ?? 0,
+      };
+    });
+    return c.json({ ...status, ...stats });
+  });
+
+  routes.post('/messaging/instagram/login', auth, requirePermission('integrations:manage'), async (c) => {
+    const body = igLoginSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw validationError('Введите логин и пароль Instagram');
+    await igOnline(c.env);
+    // The password goes straight to the bridge over its socket and is not stored anywhere.
+    const { delivered } = await sendIgBridgeCommand(c.env, {
+      action: 'login',
+      username: body.data.username.replace(/^@/, ''),
+      password: body.data.password,
+    });
+    if (!delivered) throw conflict('Компьютер с Instagram-мостом не в сети. Попробуйте ещё раз.');
+    return c.json({ ok: true });
+  });
+
+  routes.post('/messaging/instagram/code', auth, requirePermission('integrations:manage'), async (c) => {
+    const body = igCodeSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw validationError('Введите код из SMS, почты или приложения');
+    await igOnline(c.env);
+    const { delivered } = await sendIgBridgeCommand(c.env, { action: 'code', code: body.data.code.replace(/\s/g, '') });
+    if (!delivered) throw conflict('Компьютер с Instagram-мостом не в сети. Попробуйте ещё раз.');
+    return c.json({ ok: true });
+  });
+
+  routes.post('/messaging/instagram/approved', auth, requirePermission('integrations:manage'), async (c) => {
+    await igOnline(c.env);
+    await sendIgBridgeCommand(c.env, { action: 'approved' });
+    return c.json({ ok: true });
+  });
+
+  routes.post('/messaging/instagram/retry', auth, requirePermission('integrations:manage'), async (c) => {
+    await igOnline(c.env);
+    await sendIgBridgeCommand(c.env, { action: 'retry' });
+    return c.json({ ok: true });
+  });
+
+  routes.put('/messaging/instagram/settings', auth, requirePermission('integrations:manage'), async (c) => {
+    const body = igSettingsSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw validationError('Лимит — от 1 до 200 сообщений в час');
+    await withSql(c.env, getWaitUntil(c), (sql) => sql`
+      INSERT INTO ig_bridge_settings (id, "hourlyLimit", "updatedAt")
+      VALUES ('default', ${body.data.hourlyLimit}, NOW())
+      ON CONFLICT (id) DO UPDATE SET "hourlyLimit" = EXCLUDED."hourlyLimit", "updatedAt" = NOW()
+    `);
+    return c.json({ ok: true, hourlyLimit: body.data.hourlyLimit });
+  });
+
   routes.get('/messaging/instagram/oauth-url', auth, requirePermission('integrations:manage'), unavailable);
   routes.get('/messaging/instagram/callback', migrationUnavailable);
 

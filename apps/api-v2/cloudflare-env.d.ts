@@ -60,6 +60,8 @@ interface Env {
   TELEGRAM_WEBHOOK_SECRET?: string;
   /** Shared key of the office WhatsApp bridge (wa-bridge, Baileys). Worker secret. */
   WA_BRIDGE_SECRET?: string;
+  /** Instagram bridge on the office PC (apps/ig-bridge); falls back to WA_BRIDGE_SECRET. */
+  IG_BRIDGE_SECRET?: string;
   /** Optional non-secret Bot API identity used for the channel row. */
   TELEGRAM_BOT_ID?: string;
   TELEGRAM_BOT_USERNAME?: string;

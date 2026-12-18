@@ -12,6 +12,7 @@ import { decryptCredentials, type WhatsAppCloudCredentials } from '../messaging/
 import { sendCloudMessage, sendTelegramTyping } from '../messaging/providers';
 import { notifyMessageStatus, notifyMessageStored } from '../messaging/realtime-notify';
 import { notifyBridgeOutbox } from '../messaging/wa-bridge';
+import { notifyIgBridgeOutbox } from '../messaging/ig-bridge';
 import {
   detectHandoff,
   handoffClientMessage,
@@ -796,6 +797,11 @@ async function deliverAiReply(env: Env, sql: Sql, input: DeliverInput): Promise<
   if (channel?.type === 'WHATSAPP' && channel.provider === 'baileys') {
     // The office computer picks the reply up from the outbox (it stays «в очереди» while offline).
     await notifyBridgeOutbox(env);
+    return;
+  }
+  if (channel?.type === 'INSTAGRAM' && channel.provider === 'ig-bridge') {
+    // The office computer sends it after a random 10–40 s pause (looks like a person typing).
+    await notifyIgBridgeOutbox(env);
     return;
   }
 
