@@ -110,7 +110,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />
               </Link>
               <Link
-                href={`/${locale}/programs`}
+                href={`/${locale}/directions`}
                 className="inline-flex items-center justify-center gap-2 rounded-full border border-ink-200 bg-card px-6 py-3.5 text-sm font-bold text-ink-800 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-ink-300 dark:hover:border-brand-400"
               >
                 {dict.home.secondaryCta}
