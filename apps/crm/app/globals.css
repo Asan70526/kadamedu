@@ -503,7 +503,7 @@ body {
   }
 }
 
-.crm-rail {
+html.dark .crm-rail {
   --color-ink-900: #ffffff;
   --color-ink-800: #ffffff;
   --color-ink-700: #eef5ff;
@@ -517,9 +517,9 @@ body {
 .crm-rail > div:first-child { height: 76px; }
 .crm-rail nav > div > p { letter-spacing: .1em; text-transform: uppercase; margin-bottom: 9px; }
 .crm-rail .nav-item { height: 40px; gap: 13px; font-size: 14px; }
-.crm-rail .nav-item[data-active="true"] {background: #3862df; color: white;}
-.crm-rail .nav-item[data-active="true"] svg { color:white; }
-.crm-rail .nav-item[data-active="true"] span:last-child:not(:only-of-type) {background:white;color:#2548ab;}
+html.dark .crm-rail .nav-item[data-active="true"] {background: #3862df; color: white;}
+html.dark .crm-rail .nav-item[data-active="true"] svg { color:white; }
+html.dark .crm-rail .nav-item[data-active="true"] span:last-child:not(:only-of-type) {background:white;color:#2548ab;}
 .campaign-tile { --tone: #0284c7; background: linear-gradient(120deg,color-mix(in srgb,var(--tone) 8%,var(--color-card)),var(--color-card)); }
 .campaign-tile[data-kind="PAYMENT"] { --tone: #009e77; }
 .campaign-tile[data-kind="OQU"] { --tone: #8757e3; }
