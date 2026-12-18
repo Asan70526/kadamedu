@@ -12,7 +12,7 @@ import type { AppEnv } from '../../env';
 import type { AuthUser } from '../../auth/types';
 import { createAuthRequired } from '../../middleware/auth';
 import { requirePermission } from '../../middleware/permission';
-import { forbidden, notFound, validationError } from '../../lib/errors';
+import { conflict, forbidden, notFound, validationError } from '../../lib/errors';
 import { getWaitUntil } from '../../lib/execution';
 
 type Row = Record<string, unknown> & { id: string; managerId?: unknown };
@@ -232,6 +232,42 @@ export function createClientRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       }),
     );
     return c.json(updated);
+  });
+
+  routes.delete('/clients/:id', auth, requirePermission('clients:write'), async (c) => {
+    const user = c.get('authUser');
+    if (user.role !== 'ADMIN') throw forbidden('Удалять клиентов может только администратор.');
+    const id = c.req.param('id');
+    await withSql(c.env, getWaitUntil(c), async (sql) =>
+      sql.begin(async (tx) => {
+        const client = await tx<{ id: string }[]>`SELECT id FROM clients WHERE id = ${id} FOR UPDATE`;
+        if (!client[0]) throw notFound('Клиент не найден');
+        const linked = await tx<{ hasLinks: boolean }[]>`
+          SELECT (
+            EXISTS (SELECT 1 FROM children WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM leads WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM students WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM conversations WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM appointments WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM broadcast_group_members WHERE "clientId" = ${id}) OR
+            EXISTS (SELECT 1 FROM broadcast_recipients WHERE "clientId" = ${id})
+          ) AS "hasLinks"
+        `;
+        if (linked[0]?.hasLinks !== false) {
+          throw conflict('У клиента есть связанные записи. Удаление заблокировано, чтобы сохранить историю.');
+        }
+
+        await tx`DELETE FROM clients WHERE id = ${id}`;
+        const requestMeta = meta(c);
+        // Keep a record of who deleted the card, without copying its name or contact details.
+        await tx`
+          INSERT INTO activities (id, type, entity, "entityId", "actorId", message, ip, "userAgent", "createdAt")
+          VALUES (${newId()}, 'CLIENT_DELETED', 'Client', ${id}, ${user.id},
+            'Карточка клиента удалена', ${requestMeta.ip ?? null}, ${requestMeta.userAgent ?? null}, NOW())
+        `;
+      }),
+    );
+    return c.json({ ok: true });
   });
 
   routes.post('/clients/:id/children', auth, requirePermission('clients:write'), async (c) => {

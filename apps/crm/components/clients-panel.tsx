@@ -11,10 +11,10 @@ import {
   Search,
   UserRound,
 } from 'lucide-react';
-import { fetchClients, updateClient, type ClientRow } from '@/lib/api';
+import { deleteClient, fetchClients, updateClient, type ClientRow } from '@/lib/api';
 import { SourceBadge } from '@/components/source-badge';
 
-type Props = { token: string };
+type Props = { token: string; canDelete: boolean };
 
 /** Card fields for «Рассылки»: parent, child, direction, monthly fee, language, no broadcasts. */
 function ClientCardDialog({
@@ -22,11 +22,15 @@ function ClientCardDialog({
   client,
   onClose,
   onSaved,
+  onDeleted,
+  canDelete,
 }: {
   token: string;
   client: ClientRow;
   onClose: () => void;
   onSaved: (client: ClientRow) => void;
+  onDeleted: () => void;
+  canDelete: boolean;
 }) {
   const [parentName, setParentName] = useState(client.parentName);
   const [childName, setChildName] = useState(client.childName ?? '');
@@ -36,9 +40,12 @@ function ClientCardDialog({
   const [optOut, setOptOut] = useState(Boolean(client.broadcastOptOut));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (confirmDelete || deleting) return;
     setSaving(true);
     setError('');
     try {
@@ -59,8 +66,22 @@ function ClientCardDialog({
     }
   }
 
+  async function remove() {
+    if (!canDelete || !confirmDelete || deleting || saving) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await deleteClient(token, client.id);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось удалить клиента');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={() => { if (!deleting) onClose(); }}>
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
@@ -105,20 +126,40 @@ function ClientCardDialog({
           <input type="checkbox" checked={optOut} onChange={(e) => setOptOut(e.target.checked)} />
           Не присылать рассылки и напоминания (клиент отписался)
         </label>
-        {error ? <p className="text-sm text-red-600">{error}</p> : null}
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" onClick={onClose} className="btn btn-secondary btn-sm">Отмена</button>
-          <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
-            {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
-            Сохранить
-          </button>
-        </div>
+        {confirmDelete ? (
+          <div className="space-y-2 rounded-lg border border-red-300 p-3">
+            <p className="text-sm font-semibold text-ink-900">Удалить клиента «{client.parentName}» навсегда?</p>
+            <p className="text-xs text-ink-600">Карточку нельзя восстановить. Если есть связанные записи, удаление будет заблокировано.</p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" disabled={deleting} onClick={() => { setConfirmDelete(false); setError(''); }} className="btn btn-secondary btn-sm">
+                Не удалять
+              </button>
+              <button type="button" disabled={deleting} onClick={() => void remove()} className="btn btn-secondary btn-sm text-red-600">
+                {deleting ? 'Удаляю…' : 'Удалить навсегда'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            {canDelete ? (
+              <button type="button" disabled={saving} onClick={() => { setError(''); setConfirmDelete(true); }} className="btn btn-secondary btn-sm mr-auto text-red-600">
+                Удалить клиента
+              </button>
+            ) : null}
+            <button type="button" onClick={onClose} className="btn btn-secondary btn-sm">Отмена</button>
+            <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+              {saving ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : null}
+              Сохранить
+            </button>
+          </div>
+        )}
+        {error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}
       </form>
     </div>
   );
 }
 
-export function ClientsPanel({ token }: Props) {
+export function ClientsPanel({ token, canDelete }: Props) {
   const [items, setItems] = useState<ClientRow[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
@@ -321,6 +362,8 @@ export function ClientsPanel({ token }: Props) {
         <ClientCardDialog
           token={token}
           client={editing}
+          canDelete={canDelete}
+          onDeleted={() => { setEditing(null); void load(); }}
           onClose={() => setEditing(null)}
           onSaved={(saved) => {
             setItems((prev) => prev.map((item) => (item.id === saved.id ? { ...item, ...saved } : item)));

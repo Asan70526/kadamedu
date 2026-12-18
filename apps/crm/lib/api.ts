@@ -113,6 +113,10 @@ export async function updateClient(token: string, id: string, value: ClientCardU
   return api<ClientRow>(`/clients/${id}`, { method: 'PATCH', token, body: JSON.stringify(value) });
 }
 
+export async function deleteClient(token: string, id: string) {
+  return api<{ ok: true }>(`/clients/${encodeURIComponent(id)}`, { method: 'DELETE', token });
+}
+
 export type UserRow = {
   id: string;
   email: string;

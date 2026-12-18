@@ -411,7 +411,7 @@ export default function CrmHomePage() {
               canDelete={user.role === 'ADMIN' || user.role === 'MANAGER'}
             />
           ) : null}
-          {tab === 'clients' ? <ClientsPanel token={token} /> : null}
+          {tab === 'clients' ? <ClientsPanel token={token} canDelete={user.role === 'ADMIN'} /> : null}
           {tab === 'wazzup' ? (
             <WazzupPanel
               token={token}
