@@ -425,13 +425,21 @@ export function createConversationRoutes(options?: { keySet?: JWTVerifyGetKey })
         (conversation.channel?.type === 'WHATSAPP' && conversation.channel?.provider === 'whatsapp-cloud') ||
         (conversation.channel?.type === 'TELEGRAM' && conversation.channel?.provider === 'telegram-bot') ||
         // WhatsApp via the office computer (wa-bridge): queued and sent when the bridge is online.
-        (conversation.channel?.type === 'WHATSAPP' && conversation.channel?.provider === 'baileys');
+        (conversation.channel?.type === 'WHATSAPP' && conversation.channel?.provider === 'baileys') ||
+        // Instagram via the office computer (ig-bridge): text only, queued while it is offline.
+        (conversation.channel?.type === 'INSTAGRAM' && conversation.channel?.provider === 'ig-bridge');
       if (!cloudProviderSupported) {
         throw serviceUnavailable(
           'Этот канал не поддерживается отправкой API v2. QR/личные Baileys и GramJS сессии не переносятся; ' +
           'исходящие сообщения доступны только через WhatsApp Cloud API или Telegram Bot API. ' +
           'Instagram webhook остаётся на Meta Graph API, исходящая отправка API v2 пока недоступна.',
         );
+      }
+      if (
+        conversation.channel?.type === 'INSTAGRAM' && conversation.channel?.provider === 'ig-bridge'
+        && (body.attachments?.length ?? 0) > 0
+      ) {
+        throw serviceUnavailable('В Instagram из CRM пока можно отправлять только текст.');
       }
       if (!queue) throw serviceUnavailable('Очередь отправки сообщений не настроена');
       if (!conversation.channel?.isActive || conversation.channel?.status !== 'CONNECTED') {

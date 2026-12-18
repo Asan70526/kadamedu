@@ -101,3 +101,10 @@ apps/wa-bridge/logs/
 tmp-lh-*.json
 ssh-key-*
 .claude/
+
+# --- ig-bridge (office Instagram session, device profile, logs, venv) -------------------
+apps/ig-bridge/session/
+apps/ig-bridge/logs/
+apps/ig-bridge/.venv/
+apps/ig-bridge/.env
+apps/ig-bridge/__pycache__/

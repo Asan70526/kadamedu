@@ -5,12 +5,15 @@ import { decryptCredentials, type WhatsAppCloudCredentials } from './credentials
 import { sendCloudMessage } from './providers';
 import { notifyMessageStatus, notifyMessageStored } from './realtime-notify';
 import { notifyBridgeOutbox, processBridgeMessages } from './wa-bridge';
+import { notifyIgBridgeOutbox, processIgBridgeMessages } from './ig-bridge';
 import { handleStaffTelegramMessage } from '../handoff/service';
 
 export type MessagingQueueBody =
   | { type: 'inbound-webhook'; provider: 'whatsapp' | 'telegram' | 'instagram'; payload: unknown }
   /** Messages from the office WhatsApp bridge (Baileys). */
   | { type: 'inbound-webhook'; provider: 'baileys'; payload: unknown }
+  /** Messages from the office Instagram bridge (instagrapi). */
+  | { type: 'inbound-webhook'; provider: 'ig-bridge'; payload: unknown }
   | { type: 'outbound-message'; messageId: string }
   | { type: 'lead-outreach'; leadId: string };
 
@@ -30,7 +33,7 @@ export type IncomingMessage = {
 
 export type ChannelInput = {
   type: 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM';
-  provider: 'whatsapp-cloud' | 'telegram-bot' | 'meta' | 'baileys';
+  provider: 'whatsapp-cloud' | 'telegram-bot' | 'meta' | 'baileys' | 'ig-bridge';
   externalChannelId: string;
   name: string;
   accountLabel?: string | null;
@@ -679,6 +682,11 @@ async function processOutbound(env: Env, sql: Sql, messageId: string): Promise<v
     await notifyBridgeOutbox(env);
     return;
   }
+  if (message.channelType === 'INSTAGRAM' && message.provider === 'ig-bridge') {
+    // Sent by the office computer (Instagram bridge); waits as PENDING while it is off.
+    await notifyIgBridgeOutbox(env);
+    return;
+  }
   const providerMatches =
     (message.channelType === 'WHATSAPP' && message.provider === 'whatsapp-cloud') ||
     (message.channelType === 'TELEGRAM' && message.provider === 'telegram-bot');
@@ -729,6 +737,10 @@ async function processQueueBody(env: Env, body: MessagingQueueBody): Promise<voi
   }
   if (body.provider === 'baileys') {
     await withSql(env, undefined, (sql) => processBridgeMessages(env, sql, body.payload));
+    return;
+  }
+  if (body.provider === 'ig-bridge') {
+    await withSql(env, undefined, (sql) => processIgBridgeMessages(env, sql, body.payload));
     return;
   }
   // One DB session: ingest + AI reply (faster than two Hyperdrive round-trips).

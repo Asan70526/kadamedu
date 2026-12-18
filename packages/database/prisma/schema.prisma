@@ -1071,3 +1071,12 @@ model BroadcastSettings {
 
   @@map("broadcast_settings")
 }
+
+/// Instagram через компьютер в офисе (apps/ig-bridge): лимит отправленных сообщений в час.
+model IgBridgeSettings {
+  id          String   @id @default("default")
+  hourlyLimit Int      @default(30)
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@map("ig_bridge_settings")
+}

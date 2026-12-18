@@ -6,7 +6,9 @@ type RealtimeRoom =
   | { type: 'inbox' }
   | { type: 'conversation'; id: string }
   /** The WhatsApp bridge on the office computer (wa-bridge). */
-  | { type: 'bridge' };
+  | { type: 'bridge' }
+  /** The Instagram bridge on the office computer (ig-bridge). */
+  | { type: 'igbridge' };
 
 /** Last state the WhatsApp bridge reported, kept in Durable Object storage. */
 export type BridgeState = {
@@ -21,6 +23,34 @@ export type BridgeStatus = BridgeState & { online: boolean };
 
 type BridgeCommand = { action: 'start' | 'relogin' | 'logout'; at: string };
 
+/** Last state the Instagram bridge reported. */
+export type IgBridgeState = {
+  state:
+    | 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'NEED_CODE' | 'NEED_APPROVAL'
+    | 'BLOCKED' | 'SESSION_EXPIRED' | 'LOGGED_OUT' | 'LOGIN_FAILED';
+  username?: string | null;
+  userId?: string | null;
+  codeMethod?: string | null;
+  codeHint?: string | null;
+  message?: string | null;
+  retryAt?: number | null;
+  updatedAt: string;
+};
+
+export type IgBridgeStatus = IgBridgeState & { online: boolean };
+
+/**
+ * Commands for the Instagram bridge. `login` / `code` carry the password / code: they are only
+ * passed to a connected bridge and never stored (not even in Durable Object storage).
+ */
+export type IgBridgeCommand =
+  | { action: 'login'; username: string; password: string }
+  | { action: 'code'; code: string }
+  | { action: 'approved' | 'retry' | 'logout' };
+
+const BRIDGE_USER = { wa: 'wa-bridge', ig: 'ig-bridge' } as const;
+type BridgeKind = keyof typeof BRIDGE_USER;
+
 type SocketAttachment = {
   userId: string;
   role: Role | 'BRIDGE';
@@ -34,7 +64,7 @@ type PublishedEvent = {
 };
 
 function roomName(room: RealtimeRoom): string {
-  if (room.type === 'inbox' || room.type === 'bridge') return room.type;
+  if (room.type === 'inbox' || room.type === 'bridge' || room.type === 'igbridge') return room.type;
   return `${room.type}:${room.id}`;
 }
 
@@ -88,19 +118,48 @@ export class RealtimeDurableObject {
       if (!command || !['start', 'relogin', 'logout'].includes(command.action)) {
         return Response.json({ error: 'invalid_command' }, { status: 400 });
       }
-      const delivered = this.sendToBridge({ event: 'wa.command', data: command });
+      const delivered = this.sendToBridge({ event: 'wa.command', data: command }, 'wa');
       // Keep the latest command so a bridge that is offline now runs it when it reconnects.
       if (!delivered) await this.state.storage.put('bridge:command', command);
       else await this.state.storage.delete('bridge:command');
       return Response.json({ ok: true, delivered });
     }
 
-    if (request.method === 'GET' && url.pathname === '/bridge/connect') {
+    if (url.pathname === '/igbridge/state') {
+      if (request.method === 'POST') {
+        const next = (await request.json().catch(() => null)) as IgBridgeState | null;
+        if (!next || typeof next.state !== 'string') {
+          return Response.json({ error: 'invalid_state' }, { status: 400 });
+        }
+        await this.state.storage.put('igbridge:state', next);
+        return Response.json({ ok: true });
+      }
+      const saved = await this.state.storage.get<IgBridgeState>('igbridge:state');
+      return Response.json({
+        ...(saved ?? { state: 'DISCONNECTED', updatedAt: new Date(0).toISOString() }),
+        online: this.bridgeSockets('ig').length > 0,
+      } satisfies IgBridgeStatus);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/igbridge/command') {
+      const command = (await request.json().catch(() => null)) as IgBridgeCommand | null;
+      if (!command || !['login', 'code', 'approved', 'retry', 'logout'].includes(command.action)) {
+        return Response.json({ error: 'invalid_command' }, { status: 400 });
+      }
+      const delivered = this.sendToBridge({ event: 'ig.command', data: command }, 'ig');
+      // Only «logout» waits for an offline bridge; secrets are never kept.
+      if (!delivered && command.action === 'logout') {
+        await this.state.storage.put('igbridge:command', { action: 'logout' });
+      }
+      if (delivered && command.action === 'logout') await this.state.storage.delete('igbridge:command');
+      return Response.json({ ok: true, delivered });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/igbridge/connect') {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('WebSocket upgrade required', { status: 426 });
       }
-      // One bridge at a time: a new connection replaces a stale one.
-      for (const socket of this.bridgeSockets()) {
+      for (const socket of this.bridgeSockets('ig')) {
         try {
           socket.close(4000, 'replaced');
         } catch {
@@ -109,7 +168,32 @@ export class RealtimeDurableObject {
       }
       const pair = new WebSocketPair();
       const server = pair[1];
-      server.serializeAttachment({ userId: 'wa-bridge', role: 'BRIDGE', rooms: ['bridge'] } satisfies SocketAttachment);
+      server.serializeAttachment({ userId: BRIDGE_USER.ig, role: 'BRIDGE', rooms: ['igbridge'] } satisfies SocketAttachment);
+      this.state.acceptWebSocket(server);
+      safeSocketSend(server, { event: 'connected', data: { bridge: true } });
+      const pending = await this.state.storage.get<IgBridgeCommand>('igbridge:command');
+      if (pending) {
+        safeSocketSend(server, { event: 'ig.command', data: pending });
+        await this.state.storage.delete('igbridge:command');
+      }
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/bridge/connect') {
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+        return new Response('WebSocket upgrade required', { status: 426 });
+      }
+      // One bridge at a time: a new connection replaces a stale one.
+      for (const socket of this.bridgeSockets('wa')) {
+        try {
+          socket.close(4000, 'replaced');
+        } catch {
+          // already gone
+        }
+      }
+      const pair = new WebSocketPair();
+      const server = pair[1];
+      server.serializeAttachment({ userId: BRIDGE_USER.wa, role: 'BRIDGE', rooms: ['bridge'] } satisfies SocketAttachment);
       this.state.acceptWebSocket(server);
       safeSocketSend(server, { event: 'connected', data: { bridge: true } });
       const pending = await this.state.storage.get<BridgeCommand>('bridge:command');
@@ -212,8 +296,15 @@ export class RealtimeDurableObject {
     } catch {
       // Already closed by the peer.
     }
-    if (attachment?.role === 'BRIDGE' && this.bridgeSockets().every((item) => item === socket)) {
-      this.broadcast({ room: { type: 'inbox' }, event: 'messaging.bridge', payload: { online: false } });
+    if (attachment?.role === 'BRIDGE') {
+      const kind: BridgeKind = attachment.userId === BRIDGE_USER.ig ? 'ig' : 'wa';
+      if (this.bridgeSockets(kind).every((item) => item === socket)) {
+        this.broadcast({
+          room: { type: 'inbox' },
+          event: kind === 'ig' ? 'messaging.igbridge' : 'messaging.bridge',
+          payload: { online: false },
+        });
+      }
     }
   }
 
@@ -233,16 +324,18 @@ export class RealtimeDurableObject {
     return /^[A-Za-z0-9_-]{1,64}$/.test(conversationId);
   }
 
-  private bridgeSockets(): WebSocket[] {
+  private bridgeSockets(kind: BridgeKind): WebSocket[] {
     return this.state.getWebSockets().filter((socket) => {
       const attachment = socket.deserializeAttachment() as SocketAttachment | null;
-      return attachment?.role === 'BRIDGE';
+      if (attachment?.role !== 'BRIDGE') return false;
+      // Sockets from before the Instagram bridge existed carry no other id: they are WhatsApp.
+      return kind === 'ig' ? attachment.userId === BRIDGE_USER.ig : attachment.userId !== BRIDGE_USER.ig;
     });
   }
 
-  private sendToBridge(value: unknown): boolean {
+  private sendToBridge(value: unknown, kind: BridgeKind): boolean {
     let delivered = false;
-    for (const socket of this.bridgeSockets()) {
+    for (const socket of this.bridgeSockets(kind)) {
       try {
         socket.send(JSON.stringify(value));
         delivered = true;
@@ -257,7 +350,7 @@ export class RealtimeDurableObject {
     const saved = await this.state.storage.get<BridgeState>('bridge:state');
     return {
       ...(saved ?? { state: 'DISCONNECTED', updatedAt: new Date(0).toISOString() }),
-      online: this.bridgeSockets().length > 0,
+      online: this.bridgeSockets('wa').length > 0,
     };
   }
 
@@ -270,7 +363,7 @@ export class RealtimeDurableObject {
       return false;
     }
     if (JSON.stringify(event.payload)?.length > 48 * 1024) return false;
-    if (event.room?.type === 'inbox' || event.room?.type === 'bridge') return true;
+    if (event.room?.type === 'inbox' || event.room?.type === 'bridge' || event.room?.type === 'igbridge') return true;
     return (
       (event.room?.type === 'user' || event.room?.type === 'conversation') &&
       typeof event.room.id === 'string' &&
@@ -382,6 +475,51 @@ export function connectBridgeSocket(env: Env): Promise<Response> | null {
   const stub = realtimeStub(env);
   if (!stub) return null;
   return stub.fetch(new Request('https://realtime.internal/bridge/connect', {
+    method: 'GET',
+    headers: { Upgrade: 'websocket' },
+  }));
+}
+
+/** Instagram bridge status: last reported state plus whether its socket is connected right now. */
+export async function getIgBridgeStatus(env: Env): Promise<IgBridgeStatus> {
+  const stub = realtimeStub(env);
+  const fallback: IgBridgeStatus = { state: 'DISCONNECTED', updatedAt: new Date(0).toISOString(), online: false };
+  if (!stub) return fallback;
+  try {
+    const response = await stub.fetch('https://realtime.internal/igbridge/state');
+    return response.ok ? ((await response.json()) as IgBridgeStatus) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function saveIgBridgeState(env: Env, state: IgBridgeState): Promise<void> {
+  const stub = realtimeStub(env);
+  if (!stub) return;
+  await stub.fetch('https://realtime.internal/igbridge/state', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(state),
+  });
+}
+
+/** Pass a command to the Instagram bridge. Secrets go only to a bridge that is online right now. */
+export async function sendIgBridgeCommand(env: Env, command: IgBridgeCommand): Promise<{ delivered: boolean }> {
+  const stub = realtimeStub(env);
+  if (!stub) return { delivered: false };
+  const response = await stub.fetch('https://realtime.internal/igbridge/command', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(command),
+  });
+  const body = (await response.json().catch(() => ({}))) as { delivered?: boolean };
+  return { delivered: Boolean(body.delivered) };
+}
+
+export function connectIgBridgeSocket(env: Env): Promise<Response> | null {
+  const stub = realtimeStub(env);
+  if (!stub) return null;
+  return stub.fetch(new Request('https://realtime.internal/igbridge/connect', {
     method: 'GET',
     headers: { Upgrade: 'websocket' },
   }));

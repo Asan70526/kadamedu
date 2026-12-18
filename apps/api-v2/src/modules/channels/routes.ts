@@ -89,7 +89,7 @@ export function createChannelRoutes(options?: { keySet?: JWTVerifyGetKey }) {
       const byType = types.map((type) => {
         const rows = channels.filter((channel) => channel.type === type);
         const native = rows.find((channel) =>
-          ['baileys', 'gramjs', 'meta'].includes(String(channel.provider)),
+          ['baileys', 'gramjs', 'meta', 'ig-bridge'].includes(String(channel.provider)),
         );
         return {
           type,
