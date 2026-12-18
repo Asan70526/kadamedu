@@ -536,7 +536,14 @@ export async function runInboundAiPipeline(
 
   const handoffKeywords = normalizeStringArray(settings?.handoffKeywords).map((k) => k.toLowerCase());
   // Client asks for a person, complains / wants a refund, or raises a contract / discount question.
-  const ruleHandoff = detectHandoff(text, handoffKeywords);
+  let ruleHandoff = detectHandoff(text, handoffKeywords);
+  // «Всё подписал, можете не спамить»: the reminder is done, thank the parent instead of calling a
+  // manager. Payment problems («списали дважды», «отсрочка») and explicit requests for a person
+  // still go to a manager.
+  const reminderDone = reminder && (reminder.status === 'CONFIRMED' || reminder.status === 'PAID_PENDING');
+  if (reminderDone && ruleHandoff && ruleHandoff !== 'payment' && !/менеджер|оператор|человек|адам/i.test(text)) {
+    ruleHandoff = null;
+  }
   if (ruleHandoff) {
     await handOff(ruleHandoff);
     return;
@@ -751,6 +758,11 @@ export async function runInboundAiPipeline(
   if (!action || (!action.reply?.trim() && !action.handoff)) {
     await handOff('ai_failed');
     return;
+  }
+
+  if (reminderDone && action.handoff && action.handoffReason !== 'payment' && action.reply?.trim()
+    && !/менеджер|оператор|человек|адам/i.test(text)) {
+    action.handoff = false;
   }
 
   if (action.handoff || action.reply.includes('[[HANDOFF]]')) {

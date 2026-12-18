@@ -576,6 +576,8 @@ export type ChatMessage = {
   text: string;
   status?: string;
   isInternalNote?: boolean;
+  /** Written by the AI assistant (replies and «Рассылки» reminders). */
+  aiGenerated?: boolean;
   attachments?: ChatAttachment[] | null;
   createdAt: string | null;
   sentAt?: string | null;
@@ -1515,7 +1517,7 @@ export async function fetchCampaign(token: string, id: string) {
 }
 
 export async function createCampaign(token: string, value: CampaignInput) {
-  return api<{ id: string; recipients: number; invalid: number; nextRunAt: string | null }>(
+  return api<{ id: string; recipients: number; invalid: number; nextRunAt: string | null; skipped?: number }>(
     '/broadcasts/campaigns',
     { method: 'POST', token, body: JSON.stringify(value) },
   );

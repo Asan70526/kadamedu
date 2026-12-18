@@ -183,6 +183,9 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [listFilter, setListFilter] = useState<'active' | 'done'>('active');
+  const [howOpen, setHowOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -249,6 +252,9 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
     </div>
   ) : null;
 
+  const activeCampaigns = campaigns.filter((item) => ['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+  const doneCampaigns = campaigns.filter((item) => !['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+
   if (view.type === 'wizard') {
     return (
       <div className="mx-auto max-w-4xl">
@@ -259,8 +265,9 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
           prefill={view.prefill}
           settings={settings}
           onCancel={() => setView({ type: 'list' })}
-          onCreated={(id) => {
+          onCreated={(id, note) => {
             void load();
+            setNotice(note);
             setView({ type: 'campaign', id });
           }}
         />
@@ -272,6 +279,12 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
     return (
       <div className="mx-auto max-w-5xl">
         {halted}
+        {notice ? (
+          <div className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+            <p>{notice}</p>
+            <button type="button" aria-label="Скрыть" onClick={() => setNotice('')}><X className="h-4 w-4" /></button>
+          </div>
+        ) : null}
         <CampaignView
           token={token}
           id={view.id}
@@ -364,6 +377,28 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
         </p>
       ) : null}
 
+      <div className="mb-4 rounded-xl border border-[var(--color-line)] bg-card">
+        <button type="button" onClick={() => setHowOpen((value) => !value)} className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] font-medium text-ink-700">
+          Как это работает?
+          <span className="text-ink-400">{howOpen ? 'скрыть' : 'показать'}</span>
+        </button>
+        {howOpen ? (
+          <ol className="grid gap-3 border-t border-[var(--color-line)] p-4 text-[13px] text-ink-600 sm:grid-cols-4">
+            {[
+              ['1. Кому', 'Вставьте номера столбиком, выберите клиентов или сохранённую группу.'],
+              ['2. Что', 'Обычная рассылка — ваш текст. Оплата и OQU — ИИ сам пишет каждому вежливое личное сообщение.'],
+              ['3. Когда', 'Сейчас или в дату. Уходит по одному с паузой, только 9:00–21:00, чтобы WhatsApp не заблокировал номер.'],
+              ['4. Ответы', 'Приходят в «Чаты». «Оплатил» / «подписал» — статус меняется сам, напоминания прекращаются.'],
+            ].map(([title, text]) => (
+              <li key={title} className="list-none">
+                <p className="font-semibold text-ink-900">{title}</p>
+                <p className="mt-0.5">{text}</p>
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </div>
+
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
 
       {loading ? (
@@ -373,14 +408,30 @@ export function BroadcastsPanel({ token, role, onOpenChat }: Props) {
       ) : campaigns.length === 0 ? (
         <div className="crm-card p-10 text-center text-sm text-ink-500">
           <Megaphone className="mx-auto mb-3 h-8 w-8 text-ink-300" />
-          Пока нет ни одной рассылки.
+          Пока нет ни одной рассылки. Нажмите одну из кнопок выше — мастер проведёт по шагам.
         </div>
       ) : (
-        <div className="space-y-2">
-          {campaigns.map((campaign) => (
-            <CampaignRow key={campaign.id} campaign={campaign} onOpen={() => setView({ type: 'campaign', id: campaign.id })} />
-          ))}
-        </div>
+        <>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="segmented">
+              {([['active', `Активные · ${activeCampaigns.length}`], ['done', `Завершённые · ${doneCampaigns.length}`]] as const).map(([id, label]) => (
+                <button key={id} type="button" data-active={listFilter === id} onClick={() => setListFilter(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-2">
+            {(listFilter === 'active' ? activeCampaigns : doneCampaigns).map((campaign) => (
+              <CampaignRow key={campaign.id} campaign={campaign} onOpen={() => setView({ type: 'campaign', id: campaign.id })} />
+            ))}
+            {(listFilter === 'active' ? activeCampaigns : doneCampaigns).length === 0 ? (
+              <p className="crm-card p-6 text-center text-sm text-ink-500">
+                {listFilter === 'active' ? 'Сейчас ничего не отправляется.' : 'Завершённых рассылок пока нет.'}
+              </p>
+            ) : null}
+          </div>
+        </>
       )}
 
       {settingsOpen && settings ? (
@@ -417,6 +468,25 @@ function summaryLine(counts: CampaignSummary['counts'], kind: CampaignKind): str
   return parts.join(' · ');
 }
 
+/** Green — done (оплатил / подтвердил / вручную), blue — sent and waiting, amber — needs a person, red — errors. */
+function CampaignProgress({ campaign }: { campaign: CampaignSummary }) {
+  const n = (status: RecipientStatus) => campaign.counts[status] ?? 0;
+  const total = Math.max(1, campaign.total - n('REMOVED') - n('OPTED_OUT'));
+  const parts = [
+    { value: n('PAID') + n('CONFIRMED') + n('DONE') + (campaign.kind === 'BROADCAST' ? n('SENT') + n('DELIVERED') + n('READ') + n('REPLIED') : 0), cls: 'bg-emerald-500' },
+    { value: campaign.kind === 'BROADCAST' ? 0 : n('SENT') + n('DELIVERED') + n('READ') + n('REPLIED'), cls: 'bg-sky-400' },
+    { value: n('PAID_PENDING') + n('MANAGER') + n('NO_RESPONSE'), cls: 'bg-amber-400' },
+    { value: n('FAILED') + n('STALE'), cls: 'bg-red-400' },
+  ];
+  return (
+    <span className="mt-1.5 flex h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-ink-100">
+      {parts.map((part, index) => part.value ? (
+        <span key={index} className={part.cls} style={{ width: `${(part.value / total) * 100}%` }} />
+      ) : null)}
+    </span>
+  );
+}
+
 function CampaignRow({ campaign, onOpen }: { campaign: CampaignSummary; onOpen: () => void }) {
   const Icon = KIND[campaign.kind].icon;
   const status = CAMPAIGN_STATUS[campaign.status];
@@ -436,6 +506,7 @@ function CampaignRow({ campaign, onOpen }: { campaign: CampaignSummary; onOpen: 
             </span>
           ) : null}
         </span>
+        <CampaignProgress campaign={campaign} />
         <span className="mt-0.5 block truncate text-xs text-ink-500">
           {KIND[campaign.kind].short} · получателей {campaign.total}
           {summaryLine(campaign.counts, campaign.kind) ? ` · ${summaryLine(campaign.counts, campaign.kind)}` : ''}
@@ -758,7 +829,7 @@ function CampaignWizard({
   prefill?: Partial<CampaignInput>;
   settings: BroadcastSettings | null;
   onCancel: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, note: string) => void;
 }) {
   const now = almatyNow();
   const defaultMonth = kind === 'OQU' ? shiftMonth(now.month, -1) : now.month;
@@ -773,8 +844,8 @@ function CampaignWizard({
   const [scheduleDate, setScheduleDate] = useState(now.date);
   const [scheduleTime, setScheduleTime] = useState('10:00');
   const [scheduleDay, setScheduleDay] = useState(kind === 'BROADCAST' ? 1 : 1);
-  const [interval, setInterval] = useState(String(prefill?.reminderIntervalHours ?? settings?.reminderIntervalHours ?? 48));
-  const [maxReminders, setMaxReminders] = useState(String(prefill?.maxReminders ?? settings?.maxReminders ?? 2));
+  const [interval, setInterval] = useState(String(Math.max(12, prefill?.reminderIntervalHours ?? settings?.reminderIntervalHours ?? 48)));
+  const [maxReminders, setMaxReminders] = useState(String(Math.min(3, prefill?.maxReminders ?? settings?.maxReminders ?? 2)));
   const [saveGroup, setSaveGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -802,7 +873,7 @@ function CampaignWizard({
     scheduleTime: schedule === 'NOW' ? null : scheduleTime,
     scheduleDay: schedule === 'MONTHLY' || schedule === 'WEEKLY' ? scheduleDay : null,
     reminderIntervalHours: kind === 'BROADCAST' ? null : Number(interval) || 48,
-    maxReminders: kind === 'BROADCAST' ? null : Math.min(Math.max(Number(maxReminders) || 0, 0), 5),
+    maxReminders: kind === 'BROADCAST' ? null : Math.min(Math.max(Number(maxReminders) || 0, 0), 3),
     recipients: recipients.map(({ optOut: _optOut, ...item }) => item),
     saveAsGroup: saveGroup && groupName.trim() ? groupName.trim() : null,
     sourceCampaignId: prefill?.sourceCampaignId ?? null,
@@ -889,7 +960,12 @@ function CampaignWizard({
     try {
       const created = await createCampaign(token, input);
       setConfirmOpen(false);
-      onCreated(created.id);
+      onCreated(
+        created.id,
+        created.skipped
+          ? `${created.skipped} ${plural(created.skipped, 'номер уже ждёт', 'номера уже ждут', 'номеров уже ждут')} в другой активной кампании — им второе напоминание не отправим.`
+          : '',
+      );
     } catch (err) {
       setError(errorText(err, 'Не удалось создать'));
       setConfirmOpen(false);
@@ -1034,15 +1110,33 @@ function CampaignWizard({
           </label>
         ) : null}
         {kind !== 'BROADCAST' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-ink-600">
-              Повторить, если не ответил, через (часов)
-              <input value={interval} onChange={(e) => setInterval(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="crm-input mt-1" />
-            </label>
-            <label className="block text-xs font-medium text-ink-600">
-              Сколько раз повторить (не больше 2 рекомендуем)
-              <input value={maxReminders} onChange={(e) => setMaxReminders(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="crm-input mt-1" />
-            </label>
+          <div className="space-y-3 rounded-lg bg-ink-50 p-3">
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink-600">Если родитель не ответил, напомнить ещё раз через</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[[24, '1 день'], [48, '2 дня'], [72, '3 дня'], [168, 'неделю']].map(([hours, label]) => (
+                  <button key={hours} type="button" data-active={Number(interval) === hours} onClick={() => setInterval(String(hours))} className="chip">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink-600">Сколько раз напомнить повторно</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[[0, 'не напоминать'], [1, '1 раз'], [2, '2 раза'], [3, '3 раза']].map(([count, label]) => (
+                  <button key={count} type="button" data-active={Number(maxReminders) === count} onClick={() => setMaxReminders(String(count))} className="chip">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[12px] leading-relaxed text-ink-600">
+              {Number(maxReminders) > 0
+                ? `Если родитель молчит, ИИ мягко напомнит ещё ${maxReminders} ${plural(Number(maxReminders), 'раз', 'раза', 'раз')}: ${Array.from({ length: Number(maxReminders) }, (_, i) => `через ${reminderGap(Number(interval) * (i + 1))}`).join(', ')}. Потом статус станет «не ответил».`
+                : 'Повторных напоминаний не будет: если родитель молчит, статус станет «не ответил».'}{' '}
+              Как только родитель ответит «{kind === 'PAYMENT' ? 'оплатил' : 'подписал'}», напоминания прекратятся — во всех кампаниях сразу.
+            </p>
           </div>
         ) : null}
       </section>
@@ -1158,6 +1252,13 @@ function CampaignWizard({
       />
     </div>
   );
+}
+
+function reminderGap(hours: number): string {
+  if (hours % 24 !== 0) return `${hours} ч`;
+  const days = hours / 24;
+  if (days % 7 === 0) return days === 7 ? 'неделю' : `${days / 7} ${plural(days / 7, 'неделю', 'недели', 'недель')}`;
+  return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
 }
 
 function plural(n: number, one: string, few: string, many: string) {

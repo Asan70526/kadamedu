@@ -1622,7 +1622,7 @@ export function WazzupPanel({
                             note
                               ? 'rounded-br-md border border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100'
                               : mine
-                                ? 'wa-bubble-out rounded-br-md'
+                                ? `wa-bubble-out rounded-br-md ${msg.aiGenerated ? 'wa-bubble-ai' : ''}`
                                 : 'wa-bubble-in rounded-bl-md'
                           }`}
                         >
@@ -1697,6 +1697,9 @@ export function WazzupPanel({
                               mine && !note ? 'text-white/70' : 'text-ink-400'
                             }`}
                           >
+                            {mine && !note ? (
+                              <span className="font-medium">{msg.aiGenerated ? 'ИИ ·' : 'Менеджер ·'}</span>
+                            ) : null}
                             {formatTime(msg.sentAt || msg.createdAt)}
                             {mine && !note && msg.status === 'PENDING' ? (
                               <span className="flex items-center gap-0.5" title="Ещё не отправлено: уйдёт, когда канал будет в сети">

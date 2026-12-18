@@ -401,8 +401,23 @@ body {
     box-shadow: inset 2px 0 0 var(--color-brand-600);
   }
 
+  /* Chat background: soft brand tint + a light doodle pattern (books, chat, stars). */
   .wa-wallpaper {
-    background-color: var(--color-page);
+    background-color: #eef1fb;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cg fill='none' stroke='%234059d9' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' opacity='.09'%3E%3Cpath d='M18 22h22a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H28l-8 6v-6h-2a6 6 0 0 1-6-6V28a6 6 0 0 1 6-6z'/%3E%3Cpath d='M104 16l10 4 10-4v20l-10 4-10-4z'/%3E%3Cpath d='M114 20v20'/%3E%3Ccircle cx='70' cy='78' r='9'/%3E%3Cpath d='M66 78h8M70 74v8'/%3E%3Cpath d='M120 92l4 8 9 1-6.5 6 1.5 9-8-4.5-8 4.5 1.5-9-6.5-6 9-1z'/%3E%3Cpath d='M22 108h26M22 116h18M22 124h22'/%3E%3Cpath d='M70 132c6-8 14-8 20 0'/%3E%3Ccircle cx='76' cy='124' r='1.5'/%3E%3Ccircle cx='84' cy='124' r='1.5'/%3E%3Cpath d='M142 140l6-12 6 12z'/%3E%3C/g%3E%3C/svg%3E"),
+      radial-gradient(1200px 600px at 100% 0%, rgba(88, 115, 238, 0.10), transparent 60%),
+      radial-gradient(900px 500px at 0% 100%, rgba(37, 211, 102, 0.07), transparent 60%);
+    background-size: 160px 160px, auto, auto;
+  }
+
+  html.dark .wa-wallpaper {
+    background-color: #0f1118;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cg fill='none' stroke='%23a3b2f7' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round' opacity='.07'%3E%3Cpath d='M18 22h22a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H28l-8 6v-6h-2a6 6 0 0 1-6-6V28a6 6 0 0 1 6-6z'/%3E%3Cpath d='M104 16l10 4 10-4v20l-10 4-10-4z'/%3E%3Cpath d='M114 20v20'/%3E%3Ccircle cx='70' cy='78' r='9'/%3E%3Cpath d='M66 78h8M70 74v8'/%3E%3Cpath d='M120 92l4 8 9 1-6.5 6 1.5 9-8-4.5-8 4.5 1.5-9-6.5-6 9-1z'/%3E%3Cpath d='M22 108h26M22 116h18M22 124h22'/%3E%3Cpath d='M70 132c6-8 14-8 20 0'/%3E%3Ccircle cx='76' cy='124' r='1.5'/%3E%3Ccircle cx='84' cy='124' r='1.5'/%3E%3Cpath d='M142 140l6-12 6 12z'/%3E%3C/g%3E%3C/svg%3E"),
+      radial-gradient(1200px 600px at 100% 0%, rgba(88, 115, 238, 0.16), transparent 60%),
+      radial-gradient(900px 500px at 0% 100%, rgba(37, 211, 102, 0.06), transparent 60%);
+    background-size: 160px 160px, auto, auto;
   }
 
   .wa-composer {
@@ -414,15 +429,26 @@ body {
     border: 1px solid var(--color-line);
     background: var(--color-card);
     color: var(--color-ink-900);
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
   }
 
   .wa-bubble-out {
-    background: var(--color-brand-600);
+    background: linear-gradient(135deg, #4b63e6 0%, #3a4fd0 100%);
     color: #fff;
+    box-shadow: 0 1px 3px rgba(51, 70, 184, 0.25);
+  }
+
+  /* Replies written by the AI assistant: violet, so managers see at a glance who wrote what. */
+  .wa-bubble-ai {
+    background: linear-gradient(135deg, #7c5cf0 0%, #5b48d6 100%);
   }
 
   html.dark .wa-bubble-out {
-    background: #4059d9;
+    background: linear-gradient(135deg, #4b63e6 0%, #3a4fd0 100%);
+  }
+
+  html.dark .wa-bubble-ai {
+    background: linear-gradient(135deg, #6d4fe0 0%, #5040c2 100%);
   }
 
   .wa-bubble-out a {
@@ -471,4 +497,12 @@ body {
       animation: none;
     }
   }
+}
+
+/* Dashboard greeting banner. */
+.dash-hero {
+  background:
+    radial-gradient(600px 240px at 100% 0%, rgba(255, 255, 255, 0.18), transparent 60%),
+    linear-gradient(120deg, #4059d9 0%, #5b48d6 55%, #7c5cf0 100%);
+  box-shadow: 0 8px 24px -12px rgba(64, 89, 217, 0.55);
 }

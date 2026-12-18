@@ -5,7 +5,11 @@ import dynamic from 'next/dynamic';
 import {
   ArrowUpRight,
   BellRing,
+  Bot,
   CheckCircle2,
+  Headset,
+  Megaphone,
+  MessageCircle,
   ChevronRight,
   LoaderCircle,
   Plus,
@@ -17,6 +21,7 @@ import {
   fetchAiStatus,
   fetchAutomationRules,
   fetchBoard,
+  fetchCampaigns,
   fetchClients,
   fetchConversations,
   fetchConversationStats,
@@ -24,6 +29,7 @@ import {
   fetchSiteCatalog,
   type AiStatusDto,
   type BoardResponse,
+  type CampaignSummary,
   type ConversationRow,
   type ConversationStats,
   type Lead,
@@ -47,7 +53,8 @@ type Tab =
   | 'analytics'
   | 'automation'
   | 'users'
-  | 'integrations';
+  | 'integrations'
+  | 'broadcasts';
 
 type Props = {
   token: string;
@@ -151,6 +158,7 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
   const [aiStatus, setAiStatus] = useState<AiStatusDto | null>(null);
   const [channels, setChannels] = useState<MessagingChannelStatus[]>([]);
   const [automationOn, setAutomationOn] = useState<number | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -185,8 +193,10 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
         fetchAiStatus(token),
         fetchMessagingStatus(token),
         isAdmin ? fetchAutomationRules(token) : Promise.resolve(null),
+        fetchCampaigns(token),
       ]);
-      const [boardR, clientsR, siteR, statsR, chatsR, aiR, channelsR, rulesR] = results;
+      const [boardR, clientsR, siteR, statsR, chatsR, aiR, channelsR, rulesR, campaignsR] = results;
+      if (campaignsR.status === 'fulfilled') setCampaigns(campaignsR.value.items);
       if (boardR.status === 'fulfilled') setBoard(boardR.value);
       else setError(boardR.reason instanceof Error ? boardR.reason.message : 'Не удалось загрузить данные');
       if (clientsR.status === 'fulfilled') setClientsTotal(clientsR.value.total);
@@ -291,6 +301,45 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
     { label: 'Записаны', value: enrolled, hint: `конверсия ${conversion}%`, tab: 'leads' as Tab },
   ];
 
+  const activeCampaigns = campaigns.filter((item) => ['SCHEDULED', 'RUNNING', 'PAUSED'].includes(item.status));
+  const needsCheck = campaigns.reduce((sum, item) => sum + (item.counts.PAID_PENDING ?? 0), 0);
+  const attention = [
+    convStats?.managerWaiting
+      ? {
+          key: 'manager', icon: Headset, tab: 'wazzup' as Tab,
+          title: `${convStats.managerWaiting} ${convStats.managerWaiting === 1 ? 'клиент ждёт' : 'клиентов ждут'} менеджера`,
+          hint: convStats.managerOverdue ? `${convStats.managerOverdue} — дольше ${convStats.overdueHours ?? 2} ч` : 'вкладка «Менеджер» в чатах',
+          tone: convStats.managerOverdue
+            ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-100'
+            : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100',
+        }
+      : null,
+    convStats?.unread
+      ? {
+          key: 'unread', icon: MessageCircle, tab: 'wazzup' as Tab,
+          title: `${convStats.unread} непрочитанных`,
+          hint: 'новые сообщения в чатах',
+          tone: 'border-brand-100 bg-brand-50 text-brand-700',
+        }
+      : null,
+    needsCheck
+      ? {
+          key: 'paid', icon: CheckCircle2, tab: 'broadcasts' as Tab,
+          title: `${needsCheck} ${needsCheck === 1 ? 'оплата ждёт' : 'оплат ждут'} проверки`,
+          hint: 'родители написали «оплатил» — сверьте и отметьте',
+          tone: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-100',
+        }
+      : null,
+    tasks.length
+      ? {
+          key: 'tasks', icon: BellRing, tab: 'leads' as Tab,
+          title: `${tasks.length} ${tasks.length === 1 ? 'задача' : tasks.length < 5 ? 'задачи' : 'задач'} на сегодня`,
+          hint: 'перезвонить, написать, напомнить',
+          tone: 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-100',
+        }
+      : null,
+  ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+
   const today = new Date().toLocaleDateString('ru-RU', {
     weekday: 'long',
     day: 'numeric',
@@ -299,21 +348,28 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="dash-hero flex flex-wrap items-end justify-between gap-3 rounded-2xl p-5 sm:p-6">
         <div>
-          <p className="text-[13px] capitalize text-ink-400">{today}</p>
-          <h1 className="crm-page-title mt-0.5">{greeting()}</h1>
+          <p className="text-[13px] capitalize text-white/75">{today}</p>
+          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-white">{greeting()}</h1>
+          <p className="mt-1 text-[13px] text-white/80">
+            {loading
+              ? 'Загружаю…'
+              : attention.length
+                ? `Сегодня важно: ${attention.length} ${attention.length === 1 ? 'дело' : attention.length < 5 ? 'дела' : 'дел'} ниже.`
+                : 'Всё под контролем — срочных дел нет.'}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             title="Обновить"
             onClick={() => void loadData(true)}
-            className="btn btn-secondary !w-9 !px-0"
+            className="btn btn-secondary !w-9 !border-white/30 !bg-white/15 !px-0 !text-white hover:!bg-white/25"
           >
             <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
-          <button type="button" onClick={() => setShowQuickLead(true)} className="btn btn-primary">
+          <button type="button" onClick={() => setShowQuickLead(true)} className="btn !bg-white !text-brand-700 hover:!bg-white/90">
             <Plus className="h-4 w-4" />
             Новая заявка
           </button>
@@ -330,6 +386,32 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
           <CheckCircle2 className="h-4 w-4" />
           {quickOk}
         </p>
+      ) : null}
+
+      {/* What needs a person right now */}
+      {!loading && attention.length ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {attention.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onNavigate(item.tab)}
+                className={`crm-card crm-card-interactive flex items-center gap-3 p-3.5 text-left ${item.tone}`}
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/70 dark:bg-black/20">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-semibold">{item.title}</span>
+                  <span className="block truncate text-xs opacity-80">{item.hint}</span>
+                </span>
+                <ChevronRight className="ml-auto h-4 w-4 shrink-0 opacity-60" />
+              </button>
+            );
+          })}
+        </div>
       ) : null}
 
       {/* Key numbers */}
@@ -515,6 +597,20 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
               </div>
             }
           >
+            {!loading && convStats ? (
+              <div className="grid grid-cols-2 gap-2 border-b border-[var(--color-line)] p-3">
+                <div className="flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-violet-900 dark:bg-violet-950/30 dark:text-violet-100">
+                  <Bot className="h-4 w-4" />
+                  <span className="text-[13px]">ИИ ведёт</span>
+                  <span className="tabular ml-auto font-semibold">{convStats.ai ?? 0}</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                  <Headset className="h-4 w-4" />
+                  <span className="text-[13px]">У менеджера</span>
+                  <span className="tabular ml-auto font-semibold">{convStats.manager ?? 0}</span>
+                </div>
+              </div>
+            ) : null}
             {loading ? (
               <div className="space-y-2 p-4">
                 <div className="skeleton h-10" />
@@ -555,6 +651,40 @@ export function DashboardPanel({ token, role, onNavigate }: Props) {
                     </button>
                   </li>
                 ))}
+              </ul>
+            )}
+          </Section>
+
+          {/* Broadcasts */}
+          <Section title="Рассылки" action={<LinkButton onClick={() => onNavigate('broadcasts')}>Открыть</LinkButton>}>
+            {loading ? (
+              <div className="p-4"><div className="skeleton h-10" /></div>
+            ) : activeCampaigns.length === 0 ? (
+              <div className="flex items-center gap-3 px-4 py-4 text-[13px] text-ink-500">
+                <Megaphone className="h-5 w-5 text-ink-300" />
+                Сейчас ничего не рассылается.
+              </div>
+            ) : (
+              <ul className="divide-y divide-[var(--color-line)]">
+                {activeCampaigns.slice(0, 4).map((item) => {
+                  const done = (item.counts.PAID ?? 0) + (item.counts.CONFIRMED ?? 0) + (item.counts.DONE ?? 0);
+                  const sent = item.total - (item.counts.QUEUED ?? 0) - (item.counts.REMOVED ?? 0);
+                  const base = Math.max(1, item.total - (item.counts.REMOVED ?? 0));
+                  return (
+                    <li key={item.id}>
+                      <button type="button" onClick={() => onNavigate('broadcasts')} className="block w-full px-4 py-2.5 text-left hover:bg-ink-50">
+                        <span className="flex items-center justify-between gap-2 text-[13px]">
+                          <span className="truncate font-medium text-ink-900">{item.name}</span>
+                          <span className="tabular shrink-0 text-xs text-ink-500">{item.kind === 'BROADCAST' ? `${sent}/${base}` : `${done}/${base} готово`}</span>
+                        </span>
+                        <span className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-ink-100">
+                          <span className="bg-emerald-500" style={{ width: `${(done / base) * 100}%` }} />
+                          <span className="bg-sky-400" style={{ width: `${(Math.max(0, sent - done) / base) * 100}%` }} />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Section>
