@@ -161,6 +161,7 @@ export default function CrmHomePage() {
   const [user, setUser] = useState<CrmUser | null>(null);
   const [token, setTokenState] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('leads');
+  const [campaignId, setCampaignId] = useState<string>();
   const [unreadChats, setUnreadChats] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   /** Chat to open in «Чаты» (toast, or ?chat=<id> from a Telegram alert). */
@@ -215,6 +216,8 @@ export default function CrmHomePage() {
   }, [token, syncUnread]);
 
   function selectTab(next: Tab) {
+    setCampaignId(undefined);
+    setOpenChatRequest(null);
     setTab(next);
     persistTab(next);
   }
@@ -271,7 +274,7 @@ export default function CrmHomePage() {
 
     return (
       <div className="flex min-h-screen bg-page">
-        <aside className="sticky top-0 hidden h-screen w-[64px] shrink-0 flex-col border-r border-[var(--color-line)] bg-card md:flex lg:w-[232px]">
+        <aside className="crm-rail sticky top-0 hidden h-screen w-[64px] shrink-0 flex-col border-r border-[var(--color-line)] bg-card md:flex lg:w-[232px]">
           <div className="flex h-14 items-center gap-2.5 px-4 lg:px-4">
             <BrandLogo size={28} priority className="rounded-lg" />
             <div className="hidden min-w-0 leading-tight lg:block">
@@ -397,7 +400,8 @@ export default function CrmHomePage() {
           }`}
         >
           {tab === 'dashboard' ? (
-            <DashboardPanel token={token} role={user.role} onNavigate={selectTab} />
+            <DashboardPanel token={token} role={user.role} onNavigate={selectTab} onOpenChat={openChatFromAlert}
+              onOpenCampaign={id => { selectTab('broadcasts'); setCampaignId(id); }} />
           ) : null}
           {tab === 'leads' ? (
             <LeadsPanel
@@ -419,7 +423,7 @@ export default function CrmHomePage() {
             />
           ) : null}
           {tab === 'broadcasts' ? (
-            <BroadcastsPanel token={token} role={user.role} onOpenChat={openChatFromAlert} />
+            <BroadcastsPanel initialCampaign={campaignId} token={token} role={user.role} onOpenChat={openChatFromAlert} />
           ) : null}
           {tab === 'ai' ? (
             <AiAssistantPanel token={token} canWrite={user.role === 'ADMIN'} />
