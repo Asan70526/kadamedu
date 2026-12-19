@@ -78,7 +78,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         <div className="container-page grid items-start gap-x-10 gap-y-6 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-y-8 lg:py-14">
           <div className="min-w-0 lg:col-span-2">
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
-            <h1 className="mt-4 text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
+            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.25rem,4.55vw,4.5rem)]">
               {heroTitleBreak < 0 ? home.title : <>
                 {home.title.slice(0, heroTitleBreak + 1)}<br className="hidden lg:block" />
                 {home.title.slice(heroTitleBreak + 1)}
