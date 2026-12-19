@@ -258,15 +258,31 @@ html.dark {
   }
 }
 
-/* The night sky belongs only to the public homepage. Opaque cards keep their contrast. */
-.dark .home-night-sky {
+/* Decorative starfield on the public homepage; cards remain solid and readable. */
+.home-night-sky {
   position: relative;
   isolation: isolate;
+  --home-star: #4777bf;
+  --home-star-soft: #7696cb;
+  --home-star-glow: #9ab6e3;
+  --home-star-static-opacity: 0.21;
+  --home-star-twinkle-min: 0.12;
+  --home-star-twinkle-max: 0.28;
+  background: linear-gradient(#f6f9ff, var(--color-page) 42rem);
+}
+
+.dark .home-night-sky {
+  --home-star: #eff6ff;
+  --home-star-soft: #dbeafe;
+  --home-star-glow: #b0b8ec;
+  --home-star-static-opacity: 0.23;
+  --home-star-twinkle-min: 0.16;
+  --home-star-twinkle-max: 0.39;
   background: radial-gradient(ellipse 36rem 30rem at 76% 12rem, #191820, transparent), var(--color-page);
 }
 
-.dark .home-night-sky::before,
-.dark .home-night-sky::after {
+.home-night-sky::before,
+.home-night-sky::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -274,33 +290,33 @@ html.dark {
   pointer-events: none;
 }
 
-.dark .home-night-sky::before {
+.home-night-sky::before {
   background-image:
-    radial-gradient(circle at 8% 18%, #dbeafe 0.6px, transparent 1.3px),
-    radial-gradient(circle at 27% 61%, #e0e7ff 0.7px, transparent 1.4px),
-    radial-gradient(circle at 57% 34%, #dbeafe 0.5px, transparent 1.2px),
-    radial-gradient(circle at 84% 78%, #ddd6fe 0.8px, transparent 1.6px),
-    radial-gradient(circle at 93% 10%, #f8fafc 0.55px, transparent 1.35px);
+    radial-gradient(circle at 8% 18%, var(--home-star-soft) 0.6px, transparent 1.3px),
+    radial-gradient(circle at 27% 61%, var(--home-star-soft) 0.7px, transparent 1.4px),
+    radial-gradient(circle at 57% 34%, var(--home-star-soft) 0.5px, transparent 1.2px),
+    radial-gradient(circle at 84% 78%, var(--home-star-glow) 0.8px, transparent 1.6px),
+    radial-gradient(circle at 93% 10%, var(--home-star) 0.55px, transparent 1.35px);
   background-size: 19rem 16rem;
-  opacity: 0.23;
+  opacity: var(--home-star-static-opacity);
 }
 
-.dark .home-night-sky::after {
+.home-night-sky::after {
   background-image:
-    radial-gradient(circle at 7% 49%, #f8fafc 0.8px, #a5b4fc 1.3px, transparent 3px),
-    radial-gradient(circle at 52% 83%, #f8fafc 0.7px, #ddd6fe 1.3px, transparent 2.8px),
-    radial-gradient(circle at 88% 22%, #f8fafc 0.8px, #c7d2fe 1.2px, transparent 3px);
+    radial-gradient(circle at 7% 49%, var(--home-star) 0.8px, var(--home-star-glow) 1.3px, transparent 3px),
+    radial-gradient(circle at 52% 83%, var(--home-star) 0.7px, var(--home-star-glow) 1.3px, transparent 2.8px),
+    radial-gradient(circle at 88% 22%, var(--home-star) 0.8px, var(--home-star-glow) 1.2px, transparent 3px);
   background-size: 28rem 23rem;
-  opacity: 0.24;
+  opacity: var(--home-star-twinkle-max);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .dark .home-night-sky::after {
+  .home-night-sky::after {
     animation: home-stars-twinkle 9s ease-in-out infinite alternate;
   }
 }
 
 @keyframes home-stars-twinkle {
-  from { opacity: 0.16; }
-  to { opacity: 0.39; }
+  from { opacity: var(--home-star-twinkle-min); }
+  to { opacity: var(--home-star-twinkle-max); }
 }
