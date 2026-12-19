@@ -76,7 +76,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)' }} />
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-1/2 text-brand-700 opacity-20 max-lg:top-1/2 max-lg:w-full dark:opacity-25"
           style={{ backgroundImage: 'radial-gradient(circle, currentColor 0.85px, transparent 1.3px)', backgroundSize: '17px 17px', maskImage: 'radial-gradient(ellipse at 92% 48%, #000 8%, transparent 72%)' }} />
-        <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:py-14">
+        <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-10 lg:py-14">
           <div>
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
             <h1 className="mt-4 max-w-3xl text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
@@ -92,11 +92,19 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
               </Link>
             </div>
           </div>
-          <div className="relative mt-1 aspect-3/2 min-w-0 overflow-hidden rounded-3xl sm:mt-0 sm:rounded-[2rem]">
-            <Image src="/home-classroom.webp" alt="" fill priority
-              sizes="(min-width: 1024px) 47vw, 100vw" className="object-cover" unoptimized />
-            <span className="absolute bottom-3 right-3 rounded-md bg-black/65 px-2 py-1 text-xs font-medium text-white">{home.photo}</span>
-          </div>
+          <figure className="relative m-0 mt-2 min-w-0 sm:mt-0">
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 hidden text-sky-200 dark:block">
+              <span className="absolute -left-2 -top-4 text-[0.9rem] opacity-75 sm:-left-5">✦</span>
+              <span className="absolute left-[24%] -top-5 text-[0.5rem] opacity-65">✦</span>
+              <span className="absolute right-[13%] -top-5 text-xs text-violet-200 opacity-75">✦</span>
+              <span className="absolute -right-2 top-[39%] text-[0.7rem] opacity-70 sm:-right-4">✦</span>
+              <span className="absolute bottom-0 left-[10%] text-[0.65rem] text-violet-200 opacity-60">✦</span>
+            </span>
+            <Image src="/home-classroom.webp" alt="" width={1536} height={1024} priority
+              sizes="(min-width: 1180px) 620px, (min-width: 1024px) 54vw, 100vw"
+              className="relative block h-auto w-full rounded-3xl border border-ink-200 object-contain shadow-soft sm:rounded-[2rem]" unoptimized />
+            <figcaption className="relative mt-2 text-right text-sm font-medium text-ink-600">{home.photo}</figcaption>
+          </figure>
         </div>
       </section>
 
