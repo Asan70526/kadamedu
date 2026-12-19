@@ -72,7 +72,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   const previewPrograms = programs.slice(0, 3);
 
   return (
-    <div className="home-night-sky">
+    <>
       <section className="relative isolate overflow-hidden bg-transparent text-ink-900">
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
           style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)', maskImage: 'linear-gradient(#000 0%, #000 62%, transparent 100%)' }} />
@@ -511,6 +511,6 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
           </div>
         </div>
       </section>
-    </div>
+    </>
   );
 }
