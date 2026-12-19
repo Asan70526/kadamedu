@@ -48,6 +48,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   ]);
   const home = homeDesignCopy[locale];
   const heroTitleBreak = locale === 'ru' ? home.title.indexOf(', ') : -1;
+  const heroTitleLastBreak = heroTitleBreak < 0 ? -1 : home.title.lastIndexOf(' ');
   const finderBranches = content.branches.map((branch) => ({ slug: branch.slug, label: localizeBranch(branch, locale).name }));
   // A fallback snapshot must not be presented as current availability.
   const finderGroups = groupsOverview.syncedAt ? groupsOverview.groups
@@ -78,10 +79,11 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         <div className="container-page grid items-start gap-6 py-9 sm:py-12 lg:grid-cols-[minmax(0,1.04fr)_minmax(0,0.96fr)] lg:items-center lg:gap-7 lg:py-14">
           <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
-            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.125rem,3.5vw,2.875rem)]">
+            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.125rem,3.1vw,2.625rem)]">
               {heroTitleBreak < 0 ? home.title : <>
                 {home.title.slice(0, heroTitleBreak + 1)}<br className="hidden lg:block" />
-                {home.title.slice(heroTitleBreak + 1)}
+                {home.title.slice(heroTitleBreak + 1, heroTitleLastBreak)}<br className="hidden lg:block" />
+                {home.title.slice(heroTitleLastBreak)}
               </>}
             </h1>
             <p className="mt-4 text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
