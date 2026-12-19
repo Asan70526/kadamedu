@@ -1,0 +1,75 @@
+name: Publish KadamEdu website
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: kadamedu-web-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      CLOUDFLARE_ACCOUNT_ID: 53f3d21462018807b05eb2846eee1710
+      EXPECTED_VERSION: 39f72e8f-888f-43d7-a535-c0cc1dfbaa0c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: f360298c3426cefe3d3169b07fc109ff59b14b51
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Build and check the approved public-site commit
+        run: |
+          npm ci
+          npm run typecheck --workspace @kadamedu/web
+          npm run cf:build --workspace @kadamedu/web
+          test -s apps/web/.open-next/worker.js
+          test -s apps/web/.open-next/assets/home-classroom.webp
+          test "$(jq -r .name apps/web/wrangler.jsonc)" = kadamedu-web
+      - name: Publish the approved release only if production is unchanged
+        working-directory: apps/web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.KADAMEDU_WEB_CLOUDFLARE_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Add KADAMEDU_WEB_CLOUDFLARE_TOKEN first}"
+          deployments="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/kadamedu-web/deployments"
+          current() {
+            curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$deployments" |
+              jq -er '.result.deployments[0].versions | select(length == 1 and .[0].percentage == 100) | .[0].version_id'
+          }
+          test "$(current)" = "$EXPECTED_VERSION" || { echo 'Production baseline changed, stopping.'; exit 1; }
+          echo "Rollback version: $EXPECTED_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          export WRANGLER_OUTPUT_FILE_PATH="$(mktemp)"
+          trap 'rm -f "$WRANGLER_OUTPUT_FILE_PATH"' EXIT
+          npm exec --offline -- wrangler versions upload --strict --keep-vars
+          version="$(jq -ser '[.[] | select(.type == "version-upload" and .worker_name == "kadamedu-web")] | select(length == 1) | .[0].version_id' "$WRANGLER_OUTPUT_FILE_PATH")"
+          [[ "$version" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+          test "$(current)" = "$EXPECTED_VERSION" || { echo 'Production baseline changed during upload, stopping.'; exit 1; }
+          curl -fsS -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+            --data "$(jq -nc --arg version "$version" '{strategy:"percentage",versions:[{version_id:$version,percentage:100}]}')" \
+            "$deployments" | jq -er '.result.id' | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(current)" = "$version"
+          echo "Public Worker version: $version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the new homepage asset without submitting real data
+        run: |
+          set -euo pipefail
+          expected="$(sha256sum apps/web/public/home-classroom.webp | cut -d' ' -f1)"
+          for attempt in {1..6}; do
+            if curl --max-time 15 -fsS "https://kadamedu.site/home-classroom.webp?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-home.webp &&
+               test "$(sha256sum /tmp/kadamedu-home.webp | cut -d' ' -f1)" = "$expected" &&
+               curl --max-time 15 -fsSL "https://kadamedu.site/?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-home.html &&
+               grep -Fq 'home-classroom.webp' /tmp/kadamedu-home.html; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo 'Live site verification failed. Check the deployment and the recorded rollback version.'
+          exit 1
