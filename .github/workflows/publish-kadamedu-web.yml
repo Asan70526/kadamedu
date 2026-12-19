@@ -10,17 +10,17 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/dot/release-web-photo-up'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       CLOUDFLARE_ACCOUNT_ID: 53f3d21462018807b05eb2846eee1710
-      EXPECTED_VERSION: 39f72e8f-888f-43d7-a535-c0cc1dfbaa0c
+      EXPECTED_VERSION: fe86be86-f043-4a7d-8cb9-8da41f6da2b1
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: f360298c3426cefe3d3169b07fc109ff59b14b51
+          ref: 5e86d2739935cfaa25ea1a309401564f9ae0d9c9
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -66,7 +66,8 @@ jobs:
             if curl --max-time 15 -fsS "https://kadamedu.site/home-classroom.webp?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-home.webp &&
                test "$(sha256sum /tmp/kadamedu-home.webp | cut -d' ' -f1)" = "$expected" &&
                curl --max-time 15 -fsSL "https://kadamedu.site/?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-home.html &&
-               grep -Fq 'home-classroom.webp' /tmp/kadamedu-home.html; then
+               grep -Fq 'home-classroom.webp' /tmp/kadamedu-home.html &&
+               grep -Fq 'text-[clamp(2.125rem,3.1vw,2.625rem)]' /tmp/kadamedu-home.html; then
               exit 0
             fi
             sleep 10
