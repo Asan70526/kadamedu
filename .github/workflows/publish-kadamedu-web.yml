@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 5e86d2739935cfaa25ea1a309401564f9ae0d9c9
+          ref: 4bee0341b6281f94e8a6e01fd5fb6851a5e6cb62
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -67,7 +67,9 @@ jobs:
                test "$(sha256sum /tmp/kadamedu-home.webp | cut -d' ' -f1)" = "$expected" &&
                curl --max-time 15 -fsSL "https://kadamedu.site/?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-home.html &&
                grep -Fq 'home-classroom.webp' /tmp/kadamedu-home.html &&
-               grep -Fq 'text-[clamp(2.125rem,3.1vw,2.625rem)]' /tmp/kadamedu-home.html; then
+               grep -Fq 'text-[clamp(2.125rem,3.1vw,2.625rem)]' /tmp/kadamedu-home.html &&
+               curl --max-time 15 -fsSL "https://kadamedu.site/kk?release=$GITHUB_RUN_ID" -o /tmp/kadamedu-kk.html &&
+               grep -Fq 'shrink-0 whitespace-nowrap rounded-full px-2.5' /tmp/kadamedu-kk.html; then
               exit 0
             fi
             sleep 10
