@@ -264,8 +264,8 @@ html.dark {
   }
 }
 
-/* Decorative starfield on the public homepage; cards remain solid and readable. */
-.home-night-sky {
+/* Shared public-page decoration. Cards and forms remain solid and readable. */
+.site-starfield {
   position: relative;
   isolation: isolate;
   overflow: clip;
@@ -278,7 +278,7 @@ html.dark {
   background: linear-gradient(#f6f9ff, var(--color-page) 42rem);
 }
 
-.dark .home-night-sky {
+.dark .site-starfield {
   --home-star: #eff6ff;
   --home-star-soft: #dbeafe;
   --home-star-glow: #b0b8ec;
@@ -288,8 +288,8 @@ html.dark {
   background: radial-gradient(ellipse 36rem 30rem at 76% 12rem, #191820, transparent), var(--color-page);
 }
 
-.home-night-sky::before,
-.home-night-sky::after {
+.site-starfield::before,
+.site-starfield::after {
   content: "";
   position: absolute;
   inset: -12px;
@@ -297,7 +297,7 @@ html.dark {
   pointer-events: none;
 }
 
-.home-night-sky::before {
+.site-starfield::before {
   background-image:
     radial-gradient(circle at 8% 18%, var(--home-star-soft) 0.6px, transparent 1.3px),
     radial-gradient(circle at 27% 61%, var(--home-star-soft) 0.7px, transparent 1.4px),
@@ -308,10 +308,14 @@ html.dark {
   opacity: var(--home-star-static-opacity);
 }
 
-.home-night-sky::after {
+.site-starfield::after {
   background-image:
+    radial-gradient(ellipse 3.8px 0.7px at 7% 49%, var(--home-star) 28%, transparent 100%),
+    radial-gradient(ellipse 0.65px 4px at 7% 49%, var(--home-star) 30%, transparent 100%),
     radial-gradient(circle at 7% 49%, var(--home-star) 0.8px, var(--home-star-glow) 1.3px, transparent 3px),
     radial-gradient(circle at 52% 83%, var(--home-star) 0.7px, var(--home-star-glow) 1.3px, transparent 2.8px),
+    radial-gradient(ellipse 3.5px 0.65px at 88% 22%, var(--home-star) 28%, transparent 100%),
+    radial-gradient(ellipse 0.65px 3.8px at 88% 22%, var(--home-star) 30%, transparent 100%),
     radial-gradient(circle at 88% 22%, var(--home-star) 0.8px, var(--home-star-glow) 1.2px, transparent 3px);
   background-size: 28rem 23rem;
   opacity: var(--home-star-twinkle-max);
@@ -319,11 +323,11 @@ html.dark {
 
 /* Keep the decorations static for users who prefer reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .home-night-sky::before {
+  .site-starfield::before {
     animation: home-stars-drift 13s ease-in-out infinite alternate;
   }
 
-  .home-night-sky::after {
+  .site-starfield::after {
     animation: home-stars-drift 9s ease-in-out -3s infinite alternate-reverse,
       home-stars-twinkle 4.8s ease-in-out -2s infinite alternate;
   }
