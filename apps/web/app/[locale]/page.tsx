@@ -71,11 +71,9 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   return (
     <div className="home-night-sky">
-      <section className="relative isolate overflow-hidden border-b border-ink-200 bg-[#f6f9ff] text-ink-900 dark:border-transparent dark:bg-transparent">
+      <section className="relative isolate overflow-hidden border-b border-ink-200 bg-transparent text-ink-900 dark:border-transparent">
         <div aria-hidden="true" className="pointer-events-none absolute -inset-y-14 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
           style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)' }} />
-        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-1/2 text-brand-700 opacity-20 max-lg:top-1/2 max-lg:w-full dark:hidden"
-          style={{ backgroundImage: 'radial-gradient(circle, currentColor 0.85px, transparent 1.3px)', backgroundSize: '17px 17px', maskImage: 'radial-gradient(ellipse at 92% 48%, #000 8%, transparent 72%)' }} />
         <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-10 lg:py-14">
           <div>
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
