@@ -47,6 +47,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
     fetchLiveOrDemoGroupsOverview(API_URL),
   ]);
   const home = homeDesignCopy[locale];
+  const heroTitleBreak = locale === 'ru' ? home.title.indexOf(', ') : -1;
   const finderBranches = content.branches.map((branch) => ({ slug: branch.slug, label: localizeBranch(branch, locale).name }));
   // A fallback snapshot must not be presented as current availability.
   const finderGroups = groupsOverview.syncedAt ? groupsOverview.groups
@@ -72,15 +73,20 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   return (
     <div className="home-night-sky">
       <section className="relative isolate overflow-hidden bg-transparent text-ink-900">
-        <div aria-hidden="true" className="pointer-events-none absolute -inset-y-14 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
-          style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)' }} />
-        <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-10 lg:py-14">
-          <div>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
+          style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)', maskImage: 'linear-gradient(#000 0%, #000 62%, transparent 100%)' }} />
+        <div className="container-page grid items-start gap-x-10 gap-y-6 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-y-8 lg:py-14">
+          <div className="min-w-0 lg:col-span-2">
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
-            <h1 className="mt-4 max-w-3xl text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
-              {home.title}
+            <h1 className="mt-4 text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
+              {heroTitleBreak < 0 ? home.title : <>
+                {home.title.slice(0, heroTitleBreak + 1)}<br className="hidden lg:block" />
+                {home.title.slice(heroTitleBreak + 1)}
+              </>}
             </h1>
-            <p className="mt-5 text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
+          </div>
+          <div className="self-center">
+            <p className="text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.pick}
