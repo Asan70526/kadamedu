@@ -268,12 +268,13 @@ html.dark {
 .home-night-sky {
   position: relative;
   isolation: isolate;
+  overflow: clip;
   --home-star: #4777bf;
   --home-star-soft: #7696cb;
   --home-star-glow: #9ab6e3;
   --home-star-static-opacity: 0.21;
-  --home-star-twinkle-min: 0.12;
-  --home-star-twinkle-max: 0.28;
+  --home-star-twinkle-min: 0.16;
+  --home-star-twinkle-max: 0.44;
   background: linear-gradient(#f6f9ff, var(--color-page) 42rem);
 }
 
@@ -282,8 +283,8 @@ html.dark {
   --home-star-soft: #dbeafe;
   --home-star-glow: #b0b8ec;
   --home-star-static-opacity: 0.23;
-  --home-star-twinkle-min: 0.16;
-  --home-star-twinkle-max: 0.39;
+  --home-star-twinkle-min: 0.24;
+  --home-star-twinkle-max: 0.62;
   background: radial-gradient(ellipse 36rem 30rem at 76% 12rem, #191820, transparent), var(--color-page);
 }
 
@@ -291,7 +292,7 @@ html.dark {
 .home-night-sky::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -12px;
   z-index: -1;
   pointer-events: none;
 }
@@ -316,13 +317,39 @@ html.dark {
   opacity: var(--home-star-twinkle-max);
 }
 
+/* Keep the decorations static for users who prefer reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .home-night-sky::after {
-    animation: home-stars-twinkle 9s ease-in-out infinite alternate;
+  .home-night-sky::before {
+    animation: home-stars-drift 13s ease-in-out infinite alternate;
   }
+
+  .home-night-sky::after {
+    animation: home-stars-drift 9s ease-in-out -3s infinite alternate-reverse,
+      home-stars-twinkle 4.8s ease-in-out -2s infinite alternate;
+  }
+
+  .home-photo-stars > span {
+    animation: home-photo-star 4.8s ease-in-out infinite;
+    text-shadow: 0 0 0.55em color-mix(in srgb, currentColor 52%, transparent);
+  }
+
+  .home-photo-stars > span:nth-child(2) { animation-delay: -1.3s; }
+  .home-photo-stars > span:nth-child(3) { animation-delay: -2.7s; animation-duration: 5.7s; }
+  .home-photo-stars > span:nth-child(4) { animation-delay: -3.8s; }
+  .home-photo-stars > span:nth-child(5) { animation-delay: -0.7s; animation-duration: 6.1s; }
+}
+
+@keyframes home-stars-drift {
+  from { transform: translate(-4px, 3px); }
+  to { transform: translate(8px, -8px); }
 }
 
 @keyframes home-stars-twinkle {
   from { opacity: var(--home-star-twinkle-min); }
   to { opacity: var(--home-star-twinkle-max); }
+}
+
+@keyframes home-photo-star {
+  0%, 100% { opacity: 0.32; transform: translate(0, 0) scale(0.9); }
+  50% { opacity: 0.94; transform: translate(3px, -5px) scale(1.12); }
 }
