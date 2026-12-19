@@ -28,7 +28,7 @@ export default async function LocaleLayout({
   const content = await getSiteContent();
 
   return (
-    <div className="flex min-h-screen flex-col pb-[calc(4.25rem+env(safe-area-inset-bottom))] xl:pb-0">
+    <div lang={locale} data-site-locale={locale} className="flex min-h-screen flex-col pb-[calc(4.25rem+env(safe-area-inset-bottom))] xl:pb-0">
       <HtmlLang locale={locale} />
       <SiteHeader locale={locale} dict={dict} orgName={content.settings.orgName} />
       <main className="flex-1">{children}</main>
