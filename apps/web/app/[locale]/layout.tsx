@@ -31,7 +31,7 @@ export default async function LocaleLayout({
     <div lang={locale} data-site-locale={locale} className="flex min-h-screen flex-col pb-[calc(4.25rem+env(safe-area-inset-bottom))] xl:pb-0">
       <HtmlLang locale={locale} />
       <SiteHeader locale={locale} dict={dict} orgName={content.settings.orgName} />
-      <main className="flex-1">{children}</main>
+      <main className="site-starfield flex-1">{children}</main>
       <SiteFooter locale={locale} dict={dict} settings={content.settings} />
       <MobileBottomNav
         locale={locale}
