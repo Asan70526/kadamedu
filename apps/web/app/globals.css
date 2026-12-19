@@ -76,6 +76,12 @@ html.dark {
     font-feature-settings: "ss01", "cv11";
   }
 
+  [data-site-locale="kk"] {
+    --font-sans: var(--font-kazakh), "Noto Sans", "Segoe UI", system-ui, sans-serif;
+    --font-display: var(--font-sans);
+    font-family: var(--font-sans);
+  }
+
   ::selection {
     background: var(--color-brand-100);
     color: var(--color-brand-900);
