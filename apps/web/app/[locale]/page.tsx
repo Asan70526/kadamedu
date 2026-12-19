@@ -1,16 +1,16 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   ArrowRight,
-  BookOpenCheck,
   Check,
-  Compass,
   MapPin,
-  MessagesSquare,
   Sparkles,
 } from 'lucide-react';
 import { BranchOpenStatus } from '@/components/branch-open-status';
-import { CourseCard } from '@/components/course-card';
+import { CourseIcon } from '@/components/course-icon';
+import { HomeGroupFinder } from '@/components/home-group-finder';
+import { homeDesignCopy } from '@/lib/home-design-copy';
 import { DirectionQuiz } from '@/components/direction-quiz';
 import { FaqAccordion } from '@/components/faq-accordion';
 import { LeadForm } from '@/components/lead-form';
@@ -19,7 +19,9 @@ import { SectionHeading } from '@/components/section-heading';
 import { SocialLinks } from '@/components/social-links';
 import { formatBranchAddress, localizeBranch, localizeCourse, localizeFaq } from '@/lib/content-i18n';
 import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
-import { getSiteContent } from '@/lib/site';
+import { API_URL, getSiteContent } from '@/lib/site';
+import { fetchLiveOrDemoGroupsOverview } from '@/lib/groups-catalog';
+import { supportsOquVoucher } from '@/lib/tuition';
 
 export async function generateMetadata({
   params,
@@ -40,9 +42,21 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   const { locale: rawLocale } = await params;
   const locale = (isLocale(rawLocale) ? rawLocale : 'ru') as Locale;
   const dict = getDictionary(locale);
-  const content = await getSiteContent();
+  const [content, groupsOverview] = await Promise.all([
+    getSiteContent(),
+    fetchLiveOrDemoGroupsOverview(API_URL),
+  ]);
+  const home = homeDesignCopy[locale];
+  const finderBranches = content.branches.map((branch) => ({ slug: branch.slug, label: localizeBranch(branch, locale).name }));
+  // A fallback snapshot must not be presented as current availability.
+  const finderGroups = groupsOverview.syncedAt ? groupsOverview.groups
+    .filter((group) => !group.demo && group.status === 'ACTIVE')
+    .map(({ id, name, branchSlug, directionSlug }) => ({ id, name, branchSlug, directionSlug })) : [];
 
   const courses = content.courses.map((course) => localizeCourse(course, locale));
+  const priority = ['angliyskiy-yazyk', 'programmirovanie', 'shahmaty', 'podgotovka-k-shkole', 'informatika', 'mentalnaya-arifmetika'];
+  const rank = (slug: string) => priority.includes(slug) ? priority.indexOf(slug) : priority.length;
+  const homeCourses = [...courses].sort((a, b) => rank(a.slug) - rank(b.slug));
   const faq = content.faq.map((item) => localizeFaq(item, locale)).slice(0, 4);
   const formCourses = courses.map((course) => ({ id: course.id, title: course.title, slug: course.slug }));
   const formBranches = content.branches.map((branch) => {
@@ -55,128 +69,66 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   );
   const previewPrograms = programs.slice(0, 3);
 
-  const values = [
-    { icon: Compass, ...dict.home.values[0] },
-    { icon: BookOpenCheck, ...dict.home.values[1] },
-    { icon: MessagesSquare, ...dict.home.values[2] },
-  ];
-
   return (
     <>
-      <section className="relative overflow-hidden">
-        <div className="grid-fade pointer-events-none absolute inset-0" aria-hidden />
-        <div
-          className="pointer-events-none absolute -right-32 -top-40 h-[28rem] w-[28rem] rounded-full bg-brand-500/15 blur-3xl"
-          aria-hidden
-        />
-        <div
-          className="pointer-events-none absolute -left-32 top-56 h-80 w-80 rounded-full bg-brand-400/10 blur-3xl"
-          aria-hidden
-        />
-
-        <div className="container-page relative grid items-center gap-14 py-16 lg:grid-cols-[1.08fr_0.92fr] lg:py-24">
-          <div className="animate-rise">
-            <span className="eyebrow">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              {dict.home.badge}
-            </span>
-            <h1 className="mt-6 text-[2.65rem] font-extrabold leading-[1.06] tracking-[-0.035em] text-ink-900 sm:text-6xl">
-              {dict.home.title.includes(',') ? (
-                <>
-                  {dict.home.title.split(',')[0]},
-                  <span className="text-gradient block">
-                    {dict.home.title.split(',').slice(1).join(',').trim()}
-                  </span>
-                </>
-              ) : (
-                <>
-                  {dict.home.title.split(' ').slice(0, 3).join(' ')}{' '}
-                  <span className="text-gradient block">
-                    {dict.home.title.split(' ').slice(3).join(' ')}
-                  </span>
-                </>
-              )}
+      <section className="overflow-hidden bg-[#102038] text-white">
+        <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:py-14">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[.11em] text-slate-200 sm:text-sm">{home.eyebrow}</p>
+            <h1 className="mt-4 max-w-3xl text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
+              {home.title}
             </h1>
-            <p className="mt-6 max-w-xl text-base leading-relaxed text-ink-500 sm:text-lg">
-              {dict.home.subtitle}
-            </p>
-
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Link
-                href="#lead"
-                className="group inline-flex items-center justify-center gap-2 rounded-full bg-brand-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-brand-600/20 transition hover:bg-brand-700"
-              >
-                {dict.home.primaryCta}
-                <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />
+            <p className="mt-5 text-base text-slate-100 sm:text-xl">{home.subtitle}</p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+                {home.pick}
               </Link>
-              <Link
-                href={`/${locale}/programs`}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-ink-200 bg-card px-6 py-3.5 text-sm font-bold text-ink-800 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-ink-300 dark:hover:border-brand-400"
-              >
-                {dict.home.secondaryCta}
+              <Link href="#home-oqu" className="rounded-xl border border-white/80 px-5 py-3.5 text-sm font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+                {home.voucher}
               </Link>
             </div>
-
-            <p className="mt-5 flex items-center gap-2 text-xs leading-relaxed text-ink-400">
-              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
-              {dict.home.heroNote}
-            </p>
           </div>
-
-          <div className="relative animate-rise-delayed">
-            <div className="hero-glow absolute -inset-6 rounded-[3rem] opacity-80 blur-2xl" aria-hidden />
-            <div className="relative overflow-hidden rounded-[2rem] border border-ink-200 bg-card/95 p-6 shadow-lift backdrop-blur sm:p-8 dark:border-ink-200/80">
-              <DirectionQuiz
-                locale={locale}
-                dict={dict}
-                courses={courses}
-                variant="hero"
-                orgName={content.settings.orgName}
-              />
-            </div>
+          <div className="relative mt-1 aspect-3/2 min-w-0 overflow-hidden rounded-3xl sm:mt-0 sm:rounded-[2rem]">
+            <Image src="/home-classroom.webp" alt="" fill priority
+              sizes="(min-width: 1024px) 47vw, 100vw" className="object-cover" unoptimized />
+            <span className="absolute bottom-3 right-3 rounded-md bg-black/65 px-2 py-1 text-xs font-medium text-white">{home.photo}</span>
           </div>
         </div>
       </section>
 
-      <section className="container-page py-14 sm:py-20">
-        <div className="grid gap-4 sm:grid-cols-3">
-          {values.map((value) => (
-            <div
-              key={value.title}
-              className="rounded-3xl border border-ink-200 bg-card p-6 shadow-sm transition hover:border-brand-200 hover:shadow-soft"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
-                <value.icon className="h-5 w-5" aria-hidden />
-              </span>
-              <h2 className="mt-5 text-base font-extrabold text-ink-900">{value.title}</h2>
-              <p className="mt-2 text-sm leading-relaxed text-ink-500">{value.text}</p>
-            </div>
-          ))}
-        </div>
-      </section>
+      <HomeGroupFinder
+        locale={locale}
+        courses={homeCourses.map(({ slug, title, ageFrom, ageTo }) => ({ slug, title, ageFrom, ageTo }))}
+        branches={finderBranches}
+        groups={finderGroups}
+      />
 
-      <section className="container-page py-10 sm:py-16">
-        <SectionHeading
-          eyebrow={dict.nav.directions}
-          title={dict.home.directionsTitle}
-          subtitle={dict.home.directionsSubtitle}
-          href={`/${locale}/directions`}
-          linkLabel={dict.common.allDirections}
-        />
-        {courses.length > 0 ? (
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {courses.map((course) => (
-              <CourseCard key={course.id} course={course} locale={locale} dict={dict} />
+      <section className="container-page py-10 sm:py-12" aria-labelledby="home-directions-title">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <h2 id="home-directions-title" className="text-3xl font-extrabold tracking-tight text-ink-950 sm:text-4xl">
+            {courses.length === 6 ? home.directions : dict.home.directionsTitle}
+          </h2>
+          <Link href={`/${locale}/directions`} className="font-bold text-brand-700">{dict.common.allDirections}</Link>
+        </div>
+        {homeCourses.length ? (
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {homeCourses.map((course) => (
+              <Link key={course.id} href={`/${locale}/directions/${course.slug}`}
+                className="group relative flex min-h-28 min-w-0 items-center justify-between gap-3 rounded-2xl border border-ink-200 bg-card p-4 hover:border-brand-400 focus-visible:outline-2 focus-visible:outline-brand-600 sm:min-h-32 sm:p-5">
+                <div className="min-w-0">
+                  {supportsOquVoucher(course.slug) ? <span className="mb-2 inline-block rounded-full bg-[#1d46df] px-2.5 py-1 text-xs font-bold text-white">OQU</span> : null}
+                  <h3 className="text-lg leading-tight font-extrabold text-ink-950 group-hover:text-brand-700 sm:text-xl">{course.title}</h3>
+                </div>
+                <span className="shrink-0 rounded-xl bg-brand-50 p-3 text-brand-700">
+                  <CourseIcon name={course.icon} className="size-7 sm:size-9" />
+                </span>
+              </Link>
             ))}
           </div>
-        ) : (
-          <div className="mt-10 rounded-3xl border border-dashed border-ink-300 bg-ink-50 px-6 py-12 text-center text-sm text-ink-500">
-            {dict.directions.emptyText}
-          </div>
-        )}
+        ) : <p className="mt-5 text-ink-600">{dict.directions.emptyText}</p>}
       </section>
 
-      <section className="container-page py-14 sm:py-20">
+      <section id="home-oqu" className="container-page scroll-mt-24 py-12 sm:py-16">
         <div className="overflow-hidden rounded-[2.5rem] border border-brand-200/80 bg-gradient-to-br from-brand-50/70 via-card to-sky-50/50 p-7 shadow-soft sm:p-10 lg:p-14 dark:border-ink-200 dark:from-ink-100/40 dark:via-card dark:to-ink-100/20">
           <div className="grid gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:items-center">
             <div>
@@ -353,6 +305,12 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section className="container-page py-8">
+        <div className="rounded-3xl border border-ink-200 bg-card p-5 sm:p-7">
+          <DirectionQuiz locale={locale} dict={dict} courses={courses} variant="hero" orgName={content.settings.orgName} />
         </div>
       </section>
 
