@@ -7,6 +7,7 @@
     "db:migrate": "dotenv -e ../../.env -- prisma migrate dev",
     "db:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
     "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
+    "db:sync-contacts": "dotenv -e ../../.env -- tsx prisma/sync-contacts.ts",
     "db:studio": "dotenv -e ../../.env -- prisma studio",
     "db:reset": "dotenv -e ../../.env -- prisma migrate reset --force",
     "typecheck": "tsc -p tsconfig.json --noEmit"

@@ -4,7 +4,7 @@
  * automation rules and staff accounts. No prices, addresses or people
  * are invented — real data is filled in from CRM.
  */
-import { PrismaClient, Role, AiMode } from '@prisma/client';
+import { PrismaClient, Role, AiMode, Language } from '@prisma/client';
 import { hash } from '@node-rs/argon2';
 import {
   AUTOMATION_KEYS,
@@ -70,50 +70,66 @@ async function seedUsers() {
 async function seedSettings() {
   await prisma.siteSettings.upsert({
     where: { id: 'singleton' },
-    update: {},
+    update: {
+      phone: '+7 771 358 2846',
+      whatsapp: '+77713582846',
+      telegram: '+77713582846',
+      instagram: 'seakrg.kz',
+      workHours: 'Пн–Сб 09:00–20:00',
+    },
     create: {
       id: 'singleton',
       orgName: 'KADAMEDU',
       tagline: 'Образовательный центр для детей и подростков',
       description:
         'KADAMEDU — образовательная организация, где дети учатся думать, создавать и уверенно применять знания. Направления, преподаватели и условия обучения публикуются после заполнения в CRM.',
-      phone: '',
+      phone: '+7 771 358 2846',
       email: '',
-      workHours: '',
+      whatsapp: '+77713582846',
+      telegram: '+77713582846',
+      instagram: 'seakrg.kz',
+      workHours: 'Пн–Сб 09:00–20:00',
     },
   });
 
   await prisma.aISettings.upsert({
     where: { id: 'singleton' },
-    update: {},
+    update: {
+      enabled: true,
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-6-luna',
+      defaultMode: AiMode.AUTO,
+      maxAutoMessages: 40,
+      dailyRequestCap: 800,
+    },
     create: {
       id: 'singleton',
-      enabled: false,
+      enabled: true,
       provider: 'openai',
-      baseUrl: '',
-      model: '',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-6-luna',
       temperature: 0.3,
-      defaultMode: AiMode.SUGGEST,
+      defaultMode: AiMode.AUTO,
       systemPromptRu: [
-        'Ты — вежливый администратор образовательного центра KADAMEDU.',
-        'Отвечай только на русском или казахском языке, в зависимости от языка клиента.',
-        'Используй ТОЛЬКО факты из предоставленной базы знаний и данных CRM.',
-        'Никогда не выдумывай цены, расписание, адреса, условия обучения и наличие мест.',
-        'Если данных нет — сообщи, что уточнишь у менеджера, и инициируй передачу диалога.',
-        'Собери: имя родителя, имя и возраст ребёнка, интересующее направление, филиал.',
-        'Не давай медицинских, юридических или финансовых советов.',
+        'Ты — AI-менеджер образовательного центра KADAMEDU (ИП КАДАМ, Караганда).',
+        'Веди диалог с родителем: возраст ребёнка, направление, филиал, платное или ваучер OQU.',
+        'Ваучер/OQU — НЕ направляй на оплату и не проси реквизиты.',
+        'Обещание оплатить ≠ зачисление. Не ставь ENROLLED.',
+        'Только факты из базы знаний. Нет данных — передай менеджеру ([[HANDOFF]]).',
       ].join(' '),
       systemPromptKk: [
-        'Сен — KADAMEDU білім беру орталығының сыпайы әкімшісісің.',
-        'Клиенттің тіліне қарай қазақ немесе орыс тілінде жауап бер.',
-        'Тек білім қорындағы және CRM-дегі деректерді пайдалан.',
-        'Бағаны, кестені, мекенжайды, оқу шарттарын және бос орындарды ешқашан ойлап таппа.',
-        'Дерек болмаса — менеджерден нақтылайтыныңды айт және диалогты менеджерге бер.',
+        'Сен — KADAMEDU (ЖК КАДАМ) AI-менеджерісің.',
+        'Жасын, бағытты, филиалды, ақылы/ваучерді нақтыла.',
+        'Ваучер таңдалса төлемге жіберме.',
+        'Төлем уәдесі — әлі тіркеу емес.',
+        'Тек білім қоры. Дерек жоқ — [[HANDOFF]].',
       ].join(' '),
       workingHoursStart: '09:00',
       workingHoursEnd: '20:00',
       handoffKeywords: ['менеджер', 'человек', 'оператор', 'менеджерге', 'адам'],
-      maxAutoMessages: 20,
+      maxAutoMessages: 40,
+      dailyRequestCap: 800,
     },
   });
 
@@ -139,35 +155,179 @@ async function seedAutomation() {
 }
 
 async function seedBranches() {
+  const phone = '+7 771 358 2846';
+  const whatsapp = '+77713582846';
   const branches = [
     {
-      name: 'Филиал №1',
-      slug: 'branch-1',
+      name: 'Kadam English — Степной-4',
+      slug: 'stepnoy-4',
       sortOrder: 1,
+      city: 'Караганда',
+      address: 'микрорайон Степной-4, 20',
+      phone,
+      whatsapp,
+      workHours: 'Пн–Сб 09:00–20:00',
     },
     {
-      name: 'Филиал №2',
-      slug: 'branch-2',
+      name: 'CyberKids English Academy — Карбышева 15',
+      slug: 'karbysheva-15',
       sortOrder: 2,
+      city: 'Караганда',
+      address: 'улица Карбышева, 15, н.п. 2',
+      phone,
+      whatsapp,
+      workHours: 'Пн–Сб 09:00–20:00',
     },
   ];
 
   for (const branch of branches) {
     await prisma.branch.upsert({
       where: { slug: branch.slug },
-      update: {},
+      update: {
+        name: branch.name,
+        city: branch.city,
+        address: branch.address,
+        phone: branch.phone,
+        whatsapp: branch.whatsapp,
+        workHours: branch.workHours,
+        isActive: true,
+        sortOrder: branch.sortOrder,
+      },
       create: {
         ...branch,
-        city: '',
-        address: '',
-        phone: '',
-        workHours: '',
         photos: [],
         isActive: true,
       },
     });
   }
-  console.log('  ✓ branches: 2 (fill address/phone in CRM)');
+
+  await prisma.branch.updateMany({
+    where: { slug: { notIn: branches.map((b) => b.slug) }, isActive: true },
+    data: { isActive: false },
+  });
+
+  console.log('  ✓ branches: Степной-4 + Карбышева');
+}
+
+async function seedKnowledge() {
+  const ru = [
+    {
+      category: 'филиалы',
+      question: 'Где находятся филиалы KADAMEDU?',
+      answer:
+        'Два адреса ИП КАДАМ в Караганде: 1) микрорайон Степной-4, 20; 2) улица Карбышева, 15, н.п. 2. Подскажем ближайший филиал после уточнения района проживания.',
+      sortOrder: 1,
+    },
+    {
+      category: 'ваучер',
+      question: 'Как оформить государственный ваучер OQU?',
+      answer:
+        '1) Откройте https://oqu-qosymsha.edu.kz/ru/krg 2) Войдите в кабинет родителя 3) Подайте заявление на очередь/ваучер 4) Дождитесь очереди в «Мои заявки» 5) Заключите электронный договор с организацией ИП КАДАМ. AI не подаёт заявку за родителя и не гарантирует одобрение. При ваучере не нужна предоплата в CRM.',
+      sortOrder: 2,
+    },
+    {
+      category: 'ваучер',
+      question: 'Ребёнок уже в другой организации на ваучере — как перевести в ИП КАДАМ?',
+      answer:
+        'Нужно завершить/расторгнуть договор с текущей организацией на портале OQU и заключить новый электронный договор с ИП КАДАМ. Точные кнопки в кабинете могут обновляться — при затруднении передаём менеджеру. Деньги за ваучер родителю в кассу центра не переводятся.',
+      sortOrder: 3,
+    },
+    {
+      category: 'оплата',
+      question: 'Платное обучение или ваучер — в чём разница?',
+      answer:
+        'Платное: после консультации ожидаем подтверждённую оплату, затем зачисление менеджером. Ваучер: обучение по госзаказу OQU после оформления на портале и договора с ИП КАДАМ — без направления на кассовую оплату. Обещание «оплачу позже» ещё не зачисление.',
+      sortOrder: 4,
+    },
+    {
+      category: 'оплата',
+      question: 'Сколько стоит обучение?',
+      answer:
+        'Стоимость зависит от направления, возраста, филиала и формата. Актуальный прайс сообщает менеджер после короткой консультации. AI не публикует устаревшие суммы и не подтверждает оплату по словам родителя.',
+      sortOrder: 5,
+    },
+    {
+      category: 'направления',
+      question: 'Какие направления есть?',
+      answer:
+        'Ментальная арифметика, робототехника, английский язык, подготовка к школе, программирование, шахматы. Группу и расписание подбираем после возраста ребёнка и выбранного филиала.',
+      sortOrder: 6,
+    },
+    {
+      category: 'возраст',
+      question: 'С какого возраста принимают детей?',
+      answer:
+        'Обычно от 4–5 лет в зависимости от направления (подготовка к школе и ментальная арифметика — раньше, программирование — позже). Уточните возраст ребёнка — подскажем подходящие программы.',
+      sortOrder: 7,
+    },
+    {
+      category: 'расписание',
+      question: 'Какое расписание занятий?',
+      answer:
+        'Расписание групп зависит от филиала и набора. После возраста и направления предложим ближайшие слоты или передадим менеджеру для точной записи на пробное/постоянное занятие.',
+      sortOrder: 8,
+    },
+    {
+      category: 'запись',
+      question: 'Что нужно для записи ребёнка?',
+      answer:
+        'Имя родителя, телефон, имя и возраст ребёнка, интересующее направление, филиал, формат (платное или ваучер). Для ваучера — готовность оформить договор с ИП КАДАМ на портале OQU.',
+      sortOrder: 9,
+    },
+  ];
+
+  const kk = [
+    {
+      category: 'филиалдар',
+      question: 'KADAMEDU филиалдары қайда?',
+      answer:
+        'Қарағандыдағы ЖК КАДАМ екі мекенжайы: 1) Степной-4 шағын ауданы, 20; 2) Карбышев көшесі, 15, н.п. 2. Ауданыңызды айтсаңыз — жақын филиалды ұсынамыз.',
+      sortOrder: 1,
+    },
+    {
+      category: 'ваучер',
+      question: 'OQU ваучерін қалай рәсімдеуге болады?',
+      answer:
+        '1) https://oqu-qosymsha.edu.kz порталы 2) ата-ана кабинеті 3) кезек/ваучер өтініші 4) «Менің өтініштерім» 5) ЖК КАДАМ-мен электронды шарт. AI өтінішті сіздің орныңызға бермейді. Ваучерде кассалық төлем қажет емес.',
+      sortOrder: 2,
+    },
+    {
+      category: 'бағыттар',
+      question: 'Қандай бағыттар бар?',
+      answer:
+        'Ментал арифметика, робототехника, ағылшын тілі, мектепке дайындық, бағдарламалау, шахмат. Баланың жасын айтыңыз — топ пен кестені нақтылаймыз.',
+      sortOrder: 3,
+    },
+    {
+      category: 'төлем',
+      question: 'Ақылы оқу мен ваучер айырмашылығы?',
+      answer:
+        'Ақылы: кеңестен кейін расталған төлем, содан кейін менеджер тіркейді. Ваучер: OQU порталы мен ЖК КАДАМ шарты — төлем реквизиттеріне жіберілмейді. «Кейін төлеймін» — әлі тіркеу емес.',
+      sortOrder: 4,
+    },
+  ];
+
+  async function upsertMany(entries: typeof ru, language: Language) {
+    for (const entry of entries) {
+      const existing = await prisma.knowledgeBaseEntry.findFirst({
+        where: { language, question: entry.question },
+      });
+      if (existing) {
+        await prisma.knowledgeBaseEntry.update({
+          where: { id: existing.id },
+          data: { ...entry, isActive: true },
+        });
+      } else {
+        await prisma.knowledgeBaseEntry.create({
+          data: { ...entry, language, isActive: true },
+        });
+      }
+    }
+  }
+
+  await upsertMany(ru, Language.RU);
+  await upsertMany(kk, Language.KK);
+  console.log(`  ✓ knowledge base: ${ru.length} RU + ${kk.length} KK entries`);
 }
 
 const COURSES = [
@@ -389,6 +549,7 @@ async function main() {
   await seedSettings();
   await seedAutomation();
   await seedBranches();
+  await seedKnowledge();
   await seedContent();
   await seedUsers();
   console.log('Готово. Данные филиалов, преподавателей и отзывов заполняются в CRM.');

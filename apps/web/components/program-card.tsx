@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, CalendarDays, Clock3, Users } from 'lucide-react';
 import { localizeProgram } from '@/lib/content-i18n';
 import type { Dictionary, Locale } from '@/lib/i18n';
+import { tuitionNote } from '@/lib/tuition';
 import type { Program } from '@/lib/types';
 
 interface ProgramCardProps {
@@ -9,10 +10,11 @@ interface ProgramCardProps {
   locale: Locale;
   dict: Dictionary;
   courseTitle?: string;
+  courseSlug?: string;
 }
 
-export function ProgramCard({ program, locale, dict, courseTitle }: ProgramCardProps) {
-  const localized = localizeProgram(program, locale);
+export function ProgramCard({ program, locale, dict, courseTitle, courseSlug }: ProgramCardProps) {
+  const localized = localizeProgram(program, locale, courseSlug);
   const details = [
     localized.format ? { icon: Users, label: dict.programs.format, value: localized.format } : null,
     localized.durationMonths
@@ -61,7 +63,7 @@ export function ProgramCard({ program, locale, dict, courseTitle }: ProgramCardP
             {dict.programs.price}
           </span>
           <span className="font-bold text-ink-800">
-            {localized.priceNote || dict.programs.byRequest}
+            {courseSlug ? tuitionNote(locale, courseSlug) : localized.priceNote || dict.programs.byRequest}
           </span>
         </div>
         <Link

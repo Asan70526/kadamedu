@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next';
+import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
 
-const apiOrigin = (process.env.API_INTERNAL_URL || 'http://localhost:4000').replace(/\/+$/, '');
+const apiOrigin = (process.env.API_INTERNAL_URL || 'https://api.kadamedu.site')
+  .replace(/\/+$/, '')
+  .replace(/\/api\/v1$/i, '');
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -19,3 +22,6 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+
+// Enables Cloudflare bindings during `next dev` (OpenNext local integration).
+initOpenNextCloudflareForDev();

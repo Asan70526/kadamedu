@@ -349,11 +349,21 @@ export class MessagingService implements OnModuleInit {
     });
 
     if (input.direction === 'INBOUND') {
+      const leadId = conversation.leadId ?? lead?.id;
+      if (leadId) {
+        await this.prisma.lead
+          .update({
+            where: { id: leadId },
+            data: { lastParentMessageAt: new Date(), followUpSentAt: null },
+          })
+          .catch(() => undefined);
+      }
       this.events.emit('message.inbound', {
         conversationId: conversation.id,
         messageId: message.id,
         text: message.text,
         language: client.language,
+        leadId: leadId ?? null,
       });
     }
   }

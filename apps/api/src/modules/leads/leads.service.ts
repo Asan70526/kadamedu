@@ -5,12 +5,23 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { LeadSource, LeadStatus, Prisma, Role } from '@prisma/client';
 import {
+  LeadLostReasonCode,
+  LeadPaymentPath,
+  LeadSource,
+  LeadStatus,
+  Prisma,
+  Role,
+} from '@prisma/client';
+import {
+  AI_ALLOWED_STATUS_TRANSITIONS,
   CLOSED_LEAD_STATUSES,
   LEAD_STATUSES,
   normalizePhone,
   type Language,
+  type LeadLostReasonCode as SharedLostReason,
+  type LeadPaymentPath as SharedPaymentPath,
+  type LeadWonReasonCode,
 } from '@kadamedu/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -52,6 +63,17 @@ const LEAD_INCLUDE = {
   program: { select: { id: true, title: true } },
   manager: { select: { id: true, name: true, avatarUrl: true } },
   _count: { select: { conversations: true, appointments: true } },
+} satisfies Prisma.LeadInclude;
+
+/** Lighter payload for Kanban columns (no appointment counts). */
+const BOARD_LEAD_INCLUDE = {
+  client: { select: { id: true, parentName: true, phone: true, language: true } },
+  child: { select: { id: true, name: true, age: true } },
+  branch: { select: { id: true, name: true } },
+  course: { select: { id: true, title: true, slug: true } },
+  program: { select: { id: true, title: true } },
+  manager: { select: { id: true, name: true, avatarUrl: true } },
+  _count: { select: { conversations: true } },
 } satisfies Prisma.LeadInclude;
 
 @Injectable()
@@ -327,21 +349,39 @@ export class LeadsService {
     return toPaginated(items, total, query.page, query.pageSize);
   }
 
+  /** Counts only — for dashboard, avoids shipping full kanban payload. */
+  async boardSummary(user: AuthUser) {
+    const where: Prisma.LeadWhereInput = leadScope(user);
+    const counts = await this.prisma.lead.groupBy({
+      by: ['status'],
+      where,
+      _count: { _all: true },
+    });
+    const countMap = new Map(counts.map((row) => [row.status, row._count._all]));
+    return {
+      columns: LEAD_STATUSES.map((status) => ({
+        status,
+        count: countMap.get(status) ?? 0,
+        items: [] as unknown[],
+      })),
+      total: counts.reduce((sum, row) => sum + row._count._all, 0),
+    };
+  }
+
   async board(user: AuthUser) {
     const where: Prisma.LeadWhereInput = leadScope(user);
 
     const [leads, counts] = await Promise.all([
       this.prisma.lead.findMany({
         where,
-        include: LEAD_INCLUDE,
+        include: BOARD_LEAD_INCLUDE,
         orderBy: [{ kanbanPosition: 'asc' }, { createdAt: 'desc' }],
-        take: 1200,
+        take: 500,
       }),
       this.prisma.lead.groupBy({
         by: ['status'],
         where: leadScope(user),
         _count: { _all: true },
-        _sum: { childAge: true },
       }),
     ]);
 
@@ -551,45 +591,161 @@ export class LeadsService {
     note: string | undefined,
     lostReason: string | undefined,
     meta: RequestMeta,
+    extras?: {
+      lostReasonCode?: SharedLostReason;
+      paymentPath?: SharedPaymentPath;
+      wonReasonCode?: LeadWonReasonCode;
+    },
   ) {
     const current = await this.leadForWrite(user, id);
-    if (current.status === status) return current;
+    if (
+      current.status === status &&
+      !extras?.lostReasonCode &&
+      !extras?.paymentPath &&
+      !extras?.wonReasonCode &&
+      !lostReason
+    ) {
+      return current;
+    }
 
-    const isClosed = CLOSED_LEAD_STATUSES.includes(status);
+    return this.applyStatusChange({
+      leadId: id,
+      current,
+      status,
+      note,
+      lostReason,
+      lostReasonCode: extras?.lostReasonCode,
+      paymentPath: extras?.paymentPath,
+      wonReasonCode: extras?.wonReasonCode,
+      changedById: user.id,
+      meta,
+    });
+  }
+
+  /**
+   * Server-side AI funnel transition with whitelist.
+   * Does not allow AI to mark ENROLLED (WON) — only humans / payment hooks.
+   */
+  async applyAiTransition(input: {
+    leadId: string;
+    nextStatus?: LeadStatus;
+    paymentPath?: SharedPaymentPath;
+    lostReasonCode?: SharedLostReason;
+    lostReason?: string;
+    doNotContact?: boolean;
+    note?: string;
+  }) {
+    const current = await this.prisma.lead.findUnique({ where: { id: input.leadId } });
+    if (!current) throw new NotFoundException('Lead not found');
+
+    const data: Prisma.LeadUpdateInput = {};
+    if (input.paymentPath) data.paymentPath = input.paymentPath as LeadPaymentPath;
+    if (typeof input.doNotContact === 'boolean') data.doNotContact = input.doNotContact;
+
+    if (input.nextStatus && input.nextStatus !== current.status) {
+      if (input.nextStatus === LeadStatus.ENROLLED) {
+        throw new BadRequestException('AI cannot mark lead as ENROLLED');
+      }
+      const allowed = AI_ALLOWED_STATUS_TRANSITIONS[current.status as keyof typeof AI_ALLOWED_STATUS_TRANSITIONS] ?? [];
+      if (!allowed.includes(input.nextStatus)) {
+        throw new BadRequestException(
+          `AI transition ${current.status} → ${input.nextStatus} is not allowed`,
+        );
+      }
+      return this.applyStatusChange({
+        leadId: input.leadId,
+        current,
+        status: input.nextStatus,
+        note: input.note ?? 'AI',
+        lostReason: input.lostReason,
+        lostReasonCode: input.lostReasonCode,
+        paymentPath: input.paymentPath,
+        changedById: null,
+        meta: {},
+        extraData: typeof input.doNotContact === 'boolean' ? { doNotContact: input.doNotContact } : undefined,
+      });
+    }
+
+    if (Object.keys(data).length) {
+      return this.prisma.lead.update({
+        where: { id: input.leadId },
+        data,
+        include: LEAD_INCLUDE,
+      });
+    }
+    return this.prisma.lead.findUnique({ where: { id: input.leadId }, include: LEAD_INCLUDE });
+  }
+
+  async touchParentMessage(leadId: string, at = new Date()) {
+    return this.prisma.lead.update({
+      where: { id: leadId },
+      data: { lastParentMessageAt: at, followUpSentAt: null },
+    });
+  }
+
+  private async applyStatusChange(input: {
+    leadId: string;
+    current: { id: string; number: number; status: LeadStatus; clientId: string; childId: string | null; courseId: string | null; branchId: string | null; managerId: string | null };
+    status: LeadStatus;
+    note?: string;
+    lostReason?: string;
+    lostReasonCode?: SharedLostReason;
+    paymentPath?: SharedPaymentPath;
+    wonReasonCode?: LeadWonReasonCode;
+    changedById: string | null;
+    meta: RequestMeta;
+    extraData?: Prisma.LeadUpdateInput;
+  }) {
+    const isClosed = CLOSED_LEAD_STATUSES.includes(input.status);
 
     const lead = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.lead.update({
-        where: { id },
+        where: { id: input.leadId },
         data: {
-          status,
+          status: input.status,
           ...(isClosed ? { closedAt: new Date() } : { closedAt: null }),
-          ...(status === LeadStatus.REJECTED && lostReason ? { lostReason } : {}),
+          ...(input.status === LeadStatus.REJECTED
+            ? {
+                lostReason: input.lostReason ?? input.lostReasonCode ?? null,
+                lostReasonCode: (input.lostReasonCode as LeadLostReasonCode | undefined) ?? null,
+              }
+            : { lostReason: null, lostReasonCode: null }),
+          ...(input.status === LeadStatus.ENROLLED && input.wonReasonCode
+            ? { wonReasonCode: input.wonReasonCode }
+            : {}),
+          ...(input.paymentPath ? { paymentPath: input.paymentPath as LeadPaymentPath } : {}),
+          ...(input.extraData ?? {}),
         },
         include: LEAD_INCLUDE,
       });
 
-      await tx.leadStageHistory.create({
-        data: {
-          leadId: id,
-          fromStatus: current.status,
-          toStatus: status,
-          changedById: user.id,
-          note: note ?? '',
-        },
-      });
+      if (input.current.status !== input.status) {
+        await tx.leadStageHistory.create({
+          data: {
+            leadId: input.leadId,
+            fromStatus: input.current.status,
+            toStatus: input.status,
+            changedById: input.changedById,
+            note: input.note ?? '',
+          },
+        });
+      }
 
-      if (status === LeadStatus.ENROLLED && current.childId) {
+      if (input.status === LeadStatus.ENROLLED && input.current.childId) {
         const existingStudent = await tx.student.findFirst({
-          where: { childId: current.childId, courseId: current.courseId ?? undefined },
+          where: {
+            childId: input.current.childId,
+            courseId: input.current.courseId ?? undefined,
+          },
         });
         if (!existingStudent) {
           await tx.student.create({
             data: {
-              clientId: current.clientId,
-              childId: current.childId,
-              courseId: current.courseId,
-              branchId: current.branchId,
-              managerId: current.managerId,
+              clientId: input.current.clientId,
+              childId: input.current.childId,
+              courseId: input.current.courseId,
+              branchId: input.current.branchId,
+              managerId: input.current.managerId,
               status: 'ACTIVE',
             },
           });
@@ -600,14 +756,21 @@ export class LeadsService {
         data: {
           type: 'LEAD_STATUS_CHANGED',
           entity: 'Lead',
-          entityId: id,
-          actorId: user.id,
-          leadId: id,
-          clientId: current.clientId,
-          message: `Статус заявки №${current.number}: ${current.status} → ${status}`,
-          meta: { from: current.status, to: status, note: note ?? '' },
-          ip: meta.ip,
-          userAgent: meta.userAgent,
+          entityId: input.leadId,
+          actorId: input.changedById,
+          leadId: input.leadId,
+          clientId: input.current.clientId,
+          message: `Статус заявки №${input.current.number}: ${input.current.status} → ${input.status}`,
+          meta: {
+            from: input.current.status,
+            to: input.status,
+            note: input.note ?? '',
+            lostReasonCode: input.lostReasonCode ?? null,
+            paymentPath: input.paymentPath ?? null,
+            wonReasonCode: input.wonReasonCode ?? null,
+          },
+          ip: input.meta.ip,
+          userAgent: input.meta.userAgent,
         },
       });
 
@@ -615,9 +778,9 @@ export class LeadsService {
     });
 
     this.events.emit('lead.status_changed', {
-      leadId: id,
-      from: current.status,
-      to: status,
+      leadId: input.leadId,
+      from: input.current.status,
+      to: input.status,
       managerId: lead.managerId,
     });
     return lead;

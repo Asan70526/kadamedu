@@ -1,24 +1,53 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
+  ArrowUpRight,
+  BellRing,
+  CheckCircle2,
+  ChevronRight,
   LoaderCircle,
-  MessageSquare,
-  Target,
-  UserRound,
-  Users,
+  Plus,
+  RefreshCw,
+  X,
 } from 'lucide-react';
 import {
+  createLead,
+  fetchAiStatus,
+  fetchAutomationRules,
   fetchBoard,
   fetchClients,
+  fetchConversations,
   fetchConversationStats,
-  fetchUsers,
+  fetchMessagingStatus,
+  fetchSiteCatalog,
+  type AiStatusDto,
   type BoardResponse,
+  type ConversationRow,
   type ConversationStats,
+  type Lead,
+  type MessagingChannelStatus,
+  type SiteCatalog,
 } from '@/lib/api';
-import { statusColor, statusLabel } from '@/lib/labels';
+import { sourceLabel, statusColor, statusLabel } from '@/lib/labels';
+import { KANBAN_VISIBLE_STATUSES } from '@kadamedu/shared';
 
-type Tab = 'dashboard' | 'leads' | 'clients' | 'wazzup' | 'users';
+const LeadDrawer = dynamic(
+  () => import('@/components/lead-drawer').then((m) => m.LeadDrawer),
+  { ssr: false },
+);
+
+type Tab =
+  | 'dashboard'
+  | 'leads'
+  | 'clients'
+  | 'wazzup'
+  | 'ai'
+  | 'analytics'
+  | 'automation'
+  | 'users'
+  | 'integrations';
 
 type Props = {
   token: string;
@@ -26,175 +55,707 @@ type Props = {
   onNavigate: (tab: Tab) => void;
 };
 
+const CLOSED = new Set(['ENROLLED', 'REJECTED']);
+const CHANNEL_NAMES: Record<MessagingChannelStatus['type'], string> = {
+  WHATSAPP: 'WhatsApp',
+  TELEGRAM: 'Telegram',
+  INSTAGRAM: 'Instagram',
+};
+
+function relativeTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const diffMin = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (diffMin < 1) return 'только что';
+  if (diffMin < 60) return `${diffMin} мин`;
+  const hours = Math.floor(diffMin / 60);
+  if (hours < 24) return `${hours} ч`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} дн`;
+  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
+function dueLabel(iso: string): { text: string; overdue: boolean } {
+  const at = new Date(iso);
+  const overdue = at.getTime() < Date.now();
+  const time = at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const sameDay = at.toDateString() === new Date().toDateString();
+  if (sameDay) return { text: overdue ? `просрочено · ${time}` : `сегодня · ${time}`, overdue };
+  return {
+    text: `${overdue ? 'просрочено · ' : ''}${at.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}`,
+    overdue,
+  };
+}
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 5) return 'Доброй ночи';
+  if (hour < 12) return 'Доброе утро';
+  if (hour < 18) return 'Добрый день';
+  return 'Добрый вечер';
+}
+
+function channelState(state: MessagingChannelStatus['state'] | undefined) {
+  if (state === 'CONNECTED') return { text: 'Подключён', dot: 'bg-emerald-500' };
+  if (state === 'CONNECTING') return { text: 'Подключается', dot: 'bg-amber-500' };
+  if (state === 'ERROR') return { text: 'Ошибка', dot: 'bg-red-500' };
+  return { text: 'Отключён', dot: 'bg-ink-300' };
+}
+
+function Section({
+  title,
+  action,
+  children,
+  className = '',
+}: {
+  title: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`crm-card flex min-w-0 flex-col ${className}`}>
+      <header className="flex h-12 items-center justify-between gap-3 border-b border-[var(--color-line)] px-4">
+        <h2 className="crm-section-title">{title}</h2>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function LinkButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-0.5 text-xs font-medium text-ink-500 hover:text-ink-900"
+    >
+      {children}
+      <ChevronRight className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+function EmptyRow({ children }: { children: React.ReactNode }) {
+  return <p className="px-4 py-8 text-center text-[13px] text-ink-400">{children}</p>;
+}
+
 export function DashboardPanel({ token, role, onNavigate }: Props) {
   const [board, setBoard] = useState<BoardResponse | null>(null);
-  const [clientsTotal, setClientsTotal] = useState(0);
-  const [usersTotal, setUsersTotal] = useState<number | null>(null);
+  const [clientsTotal, setClientsTotal] = useState<number | null>(null);
   const [convStats, setConvStats] = useState<ConversationStats | null>(null);
+  const [recentChats, setRecentChats] = useState<ConversationRow[]>([]);
+  const [site, setSite] = useState<SiteCatalog | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatusDto | null>(null);
+  const [channels, setChannels] = useState<MessagingChannelStatus[]>([]);
+  const [automationOn, setAutomationOn] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [openLeadId, setOpenLeadId] = useState<string | null>(null);
+
+  const [showQuickLead, setShowQuickLead] = useState(false);
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickOk, setQuickOk] = useState('');
+  const [quickForm, setQuickForm] = useState({
+    parentName: '',
+    phone: '',
+    childName: '',
+    childAge: '8',
+    branchId: '',
+    courseId: '',
+    comment: '',
+  });
+
+  const isAdmin = role === 'ADMIN' || role === 'SUPERVISOR';
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      else setRefreshing(true);
+      setError('');
+      const results = await Promise.allSettled([
+        fetchBoard(token),
+        fetchClients(token, { pageSize: 1 }),
+        fetchSiteCatalog(),
+        fetchConversationStats(token),
+        fetchConversations(token, { pageSize: 6 }),
+        fetchAiStatus(token),
+        fetchMessagingStatus(token),
+        isAdmin ? fetchAutomationRules(token) : Promise.resolve(null),
+      ]);
+      const [boardR, clientsR, siteR, statsR, chatsR, aiR, channelsR, rulesR] = results;
+      if (boardR.status === 'fulfilled') setBoard(boardR.value);
+      else setError(boardR.reason instanceof Error ? boardR.reason.message : 'Не удалось загрузить данные');
+      if (clientsR.status === 'fulfilled') setClientsTotal(clientsR.value.total);
+      if (siteR.status === 'fulfilled') {
+        const data = siteR.value;
+        setSite(data);
+        setQuickForm((prev) => ({
+          ...prev,
+          branchId: prev.branchId || data.branches?.[0]?.id || '',
+          courseId: prev.courseId || data.courses?.[0]?.id || '',
+        }));
+      }
+      if (statsR.status === 'fulfilled') setConvStats(statsR.value);
+      if (chatsR.status === 'fulfilled') setRecentChats(chatsR.value.items.slice(0, 6));
+      if (aiR.status === 'fulfilled') setAiStatus(aiR.value);
+      if (channelsR.status === 'fulfilled') setChannels(channelsR.value.channels);
+      if (rulesR.status === 'fulfilled' && rulesR.value) {
+        setAutomationOn(rulesR.value.filter((rule) => rule.isEnabled).length);
+      }
+      setLoading(false);
+      setRefreshing(false);
+    },
+    [token, isAdmin],
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError('');
-      try {
-        const [boardData, clients] = await Promise.all([
-          fetchBoard(token),
-          fetchClients(token, { pageSize: 1 }),
-        ]);
-        if (cancelled) return;
-        setBoard(boardData);
-        setClientsTotal(clients.total);
+    void loadData(false);
+  }, [loadData]);
 
-        try {
-          const stats = await fetchConversationStats(token);
-          if (!cancelled) setConvStats(stats);
-        } catch {
-          if (!cancelled) setConvStats(null);
-        }
-
-        if (role === 'ADMIN' || role === 'SUPERVISOR') {
-          try {
-            const users = await fetchUsers(token);
-            if (!cancelled) setUsersTotal(users.total);
-          } catch {
-            if (!cancelled) setUsersTotal(null);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Не удалось загрузить стол');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+  async function onCreateQuickLead(event: FormEvent) {
+    event.preventDefault();
+    setQuickSaving(true);
+    setError('');
+    setQuickOk('');
+    try {
+      await createLead(token, {
+        parentName: quickForm.parentName.trim(),
+        phone: quickForm.phone.trim(),
+        childName: quickForm.childName.trim(),
+        childAge: Number(quickForm.childAge) || 7,
+        branchId: quickForm.branchId || site?.branches?.[0]?.id || '',
+        courseId: quickForm.courseId || site?.courses?.[0]?.id || '',
+        comment: quickForm.comment.trim() || undefined,
+        source: 'MANUAL',
+      });
+      setQuickForm((prev) => ({ ...prev, parentName: '', phone: '', childName: '', comment: '' }));
+      setShowQuickLead(false);
+      setQuickOk('Заявка создана и добавлена в воронку.');
+      await loadData(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось создать заявку');
+    } finally {
+      setQuickSaving(false);
     }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, role]);
-
-  const countBy = (status: string) =>
-    board?.columns.find((col) => col.status === status)?.count ?? 0;
-
-  const cards = [
-    { label: 'Всего лидов', value: board?.total ?? 0, color: '#2563eb', onClick: () => onNavigate('leads') },
-    { label: statusLabel('NEW'), value: countBy('NEW'), color: statusColor('NEW'), onClick: () => onNavigate('leads') },
-    {
-      label: statusLabel('AWAITING_PAYMENT'),
-      value: countBy('AWAITING_PAYMENT'),
-      color: statusColor('AWAITING_PAYMENT'),
-      onClick: () => onNavigate('leads'),
-    },
-    {
-      label: statusLabel('ENROLLED'),
-      value: countBy('ENROLLED'),
-      color: statusColor('ENROLLED'),
-      onClick: () => onNavigate('leads'),
-    },
-    {
-      label: statusLabel('REJECTED'),
-      value: countBy('REJECTED'),
-      color: statusColor('REJECTED'),
-      onClick: () => onNavigate('leads'),
-    },
-    { label: 'Клиенты', value: clientsTotal, color: '#0ea5e9', onClick: () => onNavigate('clients') },
-  ];
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-24 text-ink-500">
-        <LoaderCircle className="h-6 w-6 animate-spin" />
-      </div>
-    );
   }
 
+  const leads = useMemo(() => (board?.columns ?? []).flatMap((col) => col.items ?? []), [board]);
+  const countBy = (status: string) => board?.columns.find((col) => col.status === status)?.count ?? 0;
+  const total = board?.total ?? 0;
+  const enrolled = countBy('ENROLLED');
+  const inWork = Math.max(0, total - enrolled - countBy('REJECTED'));
+  const awaiting = countBy('AWAITING_PAYMENT') + countBy('AWAITING_VOUCHER');
+  const conversion = total > 0 ? Math.round((enrolled / total) * 100) : 0;
+
+  const tasks = useMemo(() => {
+    const endOfDay = new Date();
+    endOfDay.setHours(23, 59, 59, 999);
+    return leads
+      .filter(
+        (lead) =>
+          lead.nextActionAt &&
+          !CLOSED.has(lead.status) &&
+          new Date(lead.nextActionAt).getTime() <= endOfDay.getTime(),
+      )
+      .sort((a, b) => Date.parse(a.nextActionAt ?? '') - Date.parse(b.nextActionAt ?? ''))
+      .slice(0, 8);
+  }, [leads]);
+
+  const newLeads = useMemo(
+    () => leads.filter((lead) => lead.status === 'NEW').slice(0, 8),
+    [leads],
+  );
+
+  const recentLeads = useMemo(
+    () =>
+      [...leads]
+        .sort((a, b) => Date.parse(b.createdAt ?? '') - Date.parse(a.createdAt ?? ''))
+        .slice(0, 6),
+    [leads],
+  );
+
+  const funnel = KANBAN_VISIBLE_STATUSES.map((status) => ({
+    status,
+    count: countBy(status),
+  }));
+  const funnelTotal = funnel.reduce((sum, row) => sum + row.count, 0);
+
+  const kpis = [
+    { label: 'Лидов в работе', value: inWork, hint: `всего ${total}`, tab: 'leads' as Tab },
+    { label: 'Новые', value: countBy('NEW'), hint: 'ждут первого контакта', tab: 'leads' as Tab },
+    { label: 'Ожидают оплаты', value: awaiting, hint: 'оплата или ваучер', tab: 'leads' as Tab },
+    { label: 'Записаны', value: enrolled, hint: `конверсия ${conversion}%`, tab: 'leads' as Tab },
+  ];
+
+  const today = new Date().toLocaleDateString('ru-RU', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-ink-900">Рабочий стол</h1>
-        <p className="mt-1 text-sm text-ink-500">Живые цифры по воронке, клиентам и диалогам</p>
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[13px] capitalize text-ink-400">{today}</p>
+          <h1 className="crm-page-title mt-0.5">{greeting()}</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            title="Обновить"
+            onClick={() => void loadData(true)}
+            className="btn btn-secondary !w-9 !px-0"
+          >
+            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+          <button type="button" onClick={() => setShowQuickLead(true)} className="btn btn-primary">
+            <Plus className="h-4 w-4" />
+            Новая заявка
+          </button>
+        </div>
       </div>
 
-      {error ? <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p> : null}
+      {error ? (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+        </p>
+      ) : null}
+      {quickOk ? (
+        <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+          <CheckCircle2 className="h-4 w-4" />
+          {quickOk}
+        </p>
+      ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        {cards.map((card) => (
+      {/* Key numbers */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {kpis.map((kpi) => (
           <button
-            key={card.label}
+            key={kpi.label}
             type="button"
-            onClick={card.onClick}
-            className="crm-card px-4 py-4 text-left transition hover:border-brand-600"
+            onClick={() => onNavigate(kpi.tab)}
+            className="crm-card crm-card-interactive group p-4 text-left"
           >
-            <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">{card.label}</p>
-            <p className="mt-2 text-2xl font-extrabold text-ink-900">{card.value}</p>
-            <span className="mt-3 block h-1 w-10 rounded-full" style={{ background: card.color }} />
+            <div className="flex items-center justify-between">
+              <p className="crm-label">{kpi.label}</p>
+              <ArrowUpRight className="h-3.5 w-3.5 text-ink-300 transition group-hover:text-ink-600" />
+            </div>
+            {loading ? (
+              <div className="skeleton mt-3 h-7 w-12" />
+            ) : (
+              <p className="tabular mt-2 text-[28px] font-semibold leading-none tracking-tight text-ink-900">
+                {kpi.value}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-ink-400">{kpi.hint}</p>
           </button>
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <button
-          type="button"
-          onClick={() => onNavigate('leads')}
-          className="crm-card flex items-start gap-3 p-5 text-left hover:border-brand-600"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-            <Target className="h-5 w-5" />
-          </span>
-          <div>
-            <p className="font-bold text-ink-900">Лиды</p>
-            <p className="mt-1 text-sm text-ink-500">Канбан и таблица воронки</p>
+      {/* Funnel */}
+      <Section title="Воронка" action={<LinkButton onClick={() => onNavigate('leads')}>Канбан</LinkButton>}>
+        <div className="px-4 py-4">
+          {loading ? (
+            <div className="skeleton h-2.5 w-full" />
+          ) : (
+            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-ink-100">
+              {funnelTotal > 0
+                ? funnel
+                    .filter((row) => row.count > 0)
+                    .map((row) => (
+                      <div
+                        key={row.status}
+                        title={`${statusLabel(row.status)}: ${row.count}`}
+                        style={{
+                          width: `${(row.count / funnelTotal) * 100}%`,
+                          background: statusColor(row.status),
+                        }}
+                        className="h-full border-r-2 border-card last:border-r-0"
+                      />
+                    ))
+                : null}
+            </div>
+          )}
+          <div className="mt-3.5 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3 lg:grid-cols-6">
+            {funnel.map((row) => (
+              <div key={row.status} className="flex items-center justify-between gap-2 text-[13px]">
+                <span className="flex min-w-0 items-center gap-2 text-ink-600">
+                  <span className="status-dot" style={{ background: statusColor(row.status) }} />
+                  <span className="truncate">{statusLabel(row.status)}</span>
+                </span>
+                <span className="tabular font-medium text-ink-900">{row.count}</span>
+              </div>
+            ))}
           </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('clients')}
-          className="crm-card flex items-start gap-3 p-5 text-left hover:border-brand-600"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600">
-            <UserRound className="h-5 w-5" />
-          </span>
-          <div>
-            <p className="font-bold text-ink-900">Клиенты</p>
-            <p className="mt-1 text-sm text-ink-500">База родителей · {clientsTotal}</p>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('wazzup')}
-          className="crm-card flex items-start gap-3 p-5 text-left hover:border-brand-600"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
-            <MessageSquare className="h-5 w-5" />
-          </span>
-          <div>
-            <p className="font-bold text-ink-900">Чаты</p>
-            <p className="mt-1 text-sm text-ink-500">
-              {convStats
-                ? `Открыто ${convStats.open} · непрочит. ${convStats.unread}`
-                : 'WA · TG · IG диалоги'}
-            </p>
-          </div>
-        </button>
+        </div>
+      </Section>
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="flex min-w-0 flex-col gap-5">
+          {/* Today */}
+          <Section
+            title="Задачи на сегодня"
+            action={
+              tasks.length ? (
+                <span className="count-pill">{tasks.length}</span>
+              ) : null
+            }
+          >
+            {loading ? (
+              <div className="space-y-2 p-4">
+                <div className="skeleton h-9" />
+                <div className="skeleton h-9" />
+              </div>
+            ) : tasks.length === 0 && newLeads.length === 0 ? (
+              <EmptyRow>На сегодня всё сделано. Новые касания появятся здесь.</EmptyRow>
+            ) : (
+              <ul className="divide-y divide-[var(--color-line)]">
+                {tasks.map((lead) => {
+                  const due = dueLabel(lead.nextActionAt as string);
+                  return (
+                    <TaskRow
+                      key={lead.id}
+                      lead={lead}
+                      onOpen={() => setOpenLeadId(lead.id)}
+                      meta={
+                        <span className={`flex items-center gap-1 ${due.overdue ? 'text-red-600 dark:text-red-400' : 'text-ink-500'}`}>
+                          <BellRing className="h-3.5 w-3.5" />
+                          {due.text}
+                        </span>
+                      }
+                    />
+                  );
+                })}
+                {newLeads
+                  .filter((lead) => !tasks.some((task) => task.id === lead.id))
+                  .map((lead) => (
+                    <TaskRow
+                      key={lead.id}
+                      lead={lead}
+                      onOpen={() => setOpenLeadId(lead.id)}
+                      meta={<span className="text-ink-500">Новая заявка · {relativeTime(lead.createdAt)}</span>}
+                    />
+                  ))}
+              </ul>
+            )}
+          </Section>
+
+          {/* Recent leads */}
+          <Section
+            title="Последние заявки"
+            action={<LinkButton onClick={() => onNavigate('leads')}>Все лиды</LinkButton>}
+          >
+            {loading ? (
+              <div className="space-y-2 p-4">
+                <div className="skeleton h-8" />
+                <div className="skeleton h-8" />
+                <div className="skeleton h-8" />
+              </div>
+            ) : recentLeads.length === 0 ? (
+              <EmptyRow>Заявок пока нет.</EmptyRow>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="crm-table min-w-[640px]">
+                  <thead>
+                    <tr>
+                      <th>Родитель</th>
+                      <th>Ребёнок</th>
+                      <th>Направление</th>
+                      <th>Источник</th>
+                      <th>Этап</th>
+                      <th className="!text-right">Создана</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentLeads.map((lead) => (
+                      <tr key={lead.id} className="cursor-pointer" onClick={() => setOpenLeadId(lead.id)}>
+                        <td>
+                          <span className="font-medium text-ink-900">{lead.parentName}</span>
+                          <span className="ml-1.5 text-ink-400">#{lead.number}</span>
+                        </td>
+                        <td>
+                          {lead.childName || '—'}
+                          {lead.childAge ? <span className="text-ink-400">, {lead.childAge}</span> : null}
+                        </td>
+                        <td className="max-w-[180px] truncate">{lead.course?.title ?? '—'}</td>
+                        <td className="text-ink-500">{sourceLabel(lead.source)}</td>
+                        <td>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="status-dot" style={{ background: statusColor(lead.status) }} />
+                            {statusLabel(lead.status)}
+                          </span>
+                        </td>
+                        <td className="tabular !text-right text-ink-400">{relativeTime(lead.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-5">
+          {/* Chats */}
+          <Section
+            title="Диалоги"
+            action={
+              <div className="flex items-center gap-3">
+                {convStats?.unread ? (
+                  <span className="count-pill !bg-brand-600 !text-white dark:!text-ink-950">
+                    {convStats.unread}
+                  </span>
+                ) : null}
+                <LinkButton onClick={() => onNavigate('wazzup')}>Открыть</LinkButton>
+              </div>
+            }
+          >
+            {loading ? (
+              <div className="space-y-2 p-4">
+                <div className="skeleton h-10" />
+                <div className="skeleton h-10" />
+              </div>
+            ) : recentChats.length === 0 ? (
+              <EmptyRow>Диалогов пока нет.</EmptyRow>
+            ) : (
+              <ul className="divide-y divide-[var(--color-line)]">
+                {recentChats.map((chat) => (
+                  <li key={chat.id}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('wazzup')}
+                      className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-ink-50"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-100 text-xs font-semibold text-ink-600">
+                        {(chat.client?.parentName ?? '?').slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-medium text-ink-900">
+                            {chat.client?.parentName ?? 'Без имени'}
+                          </span>
+                          <span className="tabular shrink-0 text-[11px] text-ink-400">
+                            {relativeTime(chat.lastMessageAt)}
+                          </span>
+                        </span>
+                        <span className="flex items-center justify-between gap-2">
+                          <span className={`truncate text-xs ${chat.unreadCount ? 'text-ink-800' : 'text-ink-500'}`}>
+                            {chat.lastMessagePreview || 'Нет сообщений'}
+                          </span>
+                          {chat.unreadCount ? (
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-brand-600" />
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          {/* System */}
+          <Section title="Состояние">
+            <ul className="divide-y divide-[var(--color-line)] text-[13px]">
+              {(['WHATSAPP', 'TELEGRAM', 'INSTAGRAM'] as const).map((type) => {
+                const channel = channels.find((row) => row.type === type);
+                const state = channelState(channel?.state);
+                return (
+                  <li key={type} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <span className="text-ink-700">{CHANNEL_NAMES[type]}</span>
+                    <span className="flex min-w-0 items-center gap-2 text-ink-500">
+                      <span className="truncate">{channel?.accountLabel || state.text}</span>
+                      <span className={`status-dot ${state.dot}`} />
+                    </span>
+                  </li>
+                );
+              })}
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-ink-700">ИИ-ассистент</span>
+                <span className="flex min-w-0 items-center gap-2 text-ink-500">
+                  <span className="truncate">
+                    {aiStatus ? (aiStatus.ready ? aiStatus.model || 'готов' : aiStatus.reason || 'не настроен') : '—'}
+                  </span>
+                  <span className={`status-dot ${aiStatus?.ready ? 'bg-emerald-500' : 'bg-ink-300'}`} />
+                </span>
+              </li>
+              {automationOn !== null ? (
+                <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <span className="text-ink-700">Автоматизация</span>
+                  <span className="text-ink-500">{automationOn} правил включено</span>
+                </li>
+              ) : null}
+              <li className="flex items-center justify-between gap-3 px-4 py-2.5">
+                <span className="text-ink-700">Клиенты в базе</span>
+                <span className="tabular text-ink-500">{clientsTotal ?? '—'}</span>
+              </li>
+            </ul>
+            {isAdmin ? (
+              <div className="flex gap-2 border-t border-[var(--color-line)] p-3">
+                <button type="button" onClick={() => onNavigate('ai')} className="btn btn-secondary btn-sm flex-1">
+                  Настроить ИИ
+                </button>
+                {role === 'ADMIN' ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('integrations')}
+                    className="btn btn-secondary btn-sm flex-1"
+                  >
+                    Каналы
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </Section>
+        </div>
       </div>
 
-      {usersTotal !== null ? (
-        <button
-          type="button"
-          onClick={() => onNavigate('users')}
-          className="crm-card flex max-w-md items-start gap-3 p-5 text-left hover:border-brand-600"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600">
-            <Users className="h-5 w-5" />
-          </span>
-          <div>
-            <p className="font-bold text-ink-900">Команда</p>
-            <p className="mt-1 text-sm text-ink-500">Пользователей: {usersTotal}</p>
-          </div>
-        </button>
+      {showQuickLead ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 px-4 py-[10vh]">
+          <form onSubmit={onCreateQuickLead} className="crm-card w-full max-w-lg !shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--color-line)] px-5 py-3.5">
+              <h2 className="crm-section-title">Новая заявка</h2>
+              <button
+                type="button"
+                onClick={() => setShowQuickLead(false)}
+                className="btn btn-ghost !h-8 !w-8 !px-0"
+                aria-label="Закрыть"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid gap-3 px-5 py-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="crm-label">Имя родителя</span>
+                <input
+                  required
+                  value={quickForm.parentName}
+                  onChange={(e) => setQuickForm({ ...quickForm, parentName: e.target.value })}
+                  className="crm-input mt-1"
+                />
+              </label>
+              <label className="block">
+                <span className="crm-label">Телефон</span>
+                <input
+                  required
+                  value={quickForm.phone}
+                  onChange={(e) => setQuickForm({ ...quickForm, phone: e.target.value })}
+                  placeholder="+7 7__ ___ __ __"
+                  className="crm-input mt-1"
+                />
+              </label>
+              <label className="block">
+                <span className="crm-label">Имя ребёнка</span>
+                <input
+                  required
+                  value={quickForm.childName}
+                  onChange={(e) => setQuickForm({ ...quickForm, childName: e.target.value })}
+                  className="crm-input mt-1"
+                />
+              </label>
+              <label className="block">
+                <span className="crm-label">Возраст</span>
+                <input
+                  required
+                  type="number"
+                  min={3}
+                  max={18}
+                  value={quickForm.childAge}
+                  onChange={(e) => setQuickForm({ ...quickForm, childAge: e.target.value })}
+                  className="crm-input mt-1"
+                />
+              </label>
+              <label className="block">
+                <span className="crm-label">Филиал</span>
+                <select
+                  value={quickForm.branchId}
+                  onChange={(e) => setQuickForm({ ...quickForm, branchId: e.target.value })}
+                  className="crm-input mt-1"
+                >
+                  {(site?.branches ?? []).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name || b.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="crm-label">Направление</span>
+                <select
+                  value={quickForm.courseId}
+                  onChange={(e) => setQuickForm({ ...quickForm, courseId: e.target.value })}
+                  className="crm-input mt-1"
+                >
+                  {(site?.courses ?? []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title || c.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="crm-label">Комментарий</span>
+                <textarea
+                  rows={2}
+                  value={quickForm.comment}
+                  onChange={(e) => setQuickForm({ ...quickForm, comment: e.target.value })}
+                  className="crm-input mt-1 resize-none"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--color-line)] px-5 py-3">
+              <button type="button" onClick={() => setShowQuickLead(false)} className="btn btn-secondary">
+                Отмена
+              </button>
+              <button type="submit" disabled={quickSaving} className="btn btn-primary">
+                {quickSaving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
+                Создать заявку
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {openLeadId ? (
+        <LeadDrawer
+          token={token}
+          leadId={openLeadId}
+          canAssign={role === 'ADMIN'}
+          canDelete={role === 'ADMIN' || role === 'MANAGER'}
+          onClose={() => setOpenLeadId(null)}
+          onChanged={() => void loadData(true)}
+          onDeleted={() => setOpenLeadId(null)}
+        />
       ) : null}
     </div>
+  );
+}
+
+function TaskRow({ lead, meta, onOpen }: { lead: Lead; meta: React.ReactNode; onOpen: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-ink-50"
+      >
+        <span className="status-dot" style={{ background: statusColor(lead.status) }} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-ink-900">
+            {lead.parentName}
+            <span className="ml-1.5 font-normal text-ink-400">
+              {[lead.childName, lead.course?.title].filter(Boolean).join(' · ')}
+            </span>
+          </span>
+        </span>
+        <span className="shrink-0 text-xs">{meta}</span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-ink-300" />
+      </button>
+    </li>
   );
 }

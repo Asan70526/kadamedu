@@ -117,14 +117,40 @@ export const aiSettingsSchema = z.object({
   provider: z.string().trim().min(1).max(60),
   baseUrl: z.string().trim().max(500).optional().transform((v) => v || ''),
   model: z.string().trim().max(120).optional().transform((v) => v || ''),
+  /** Plain API key from CRM — stored encrypted server-side; empty = leave unchanged. */
+  apiKey: z.string().trim().max(500).optional(),
   temperature: z.coerce.number().min(0).max(2),
   systemPromptRu: z.string().trim().max(8000).optional().transform((v) => v || ''),
   systemPromptKk: z.string().trim().max(8000).optional().transform((v) => v || ''),
   defaultMode: z.enum(AI_MODES),
   workingHoursStart: z.string().regex(/^\d{2}:\d{2}$/, 'Формат ЧЧ:ММ').optional(),
   workingHoursEnd: z.string().regex(/^\d{2}:\d{2}$/, 'Формат ЧЧ:ММ').optional(),
-  handoffKeywords: z.array(z.string().trim().min(1).max(60)).max(50).default([]),
-  maxAutoMessages: z.coerce.number().int().min(1).max(100).default(20),
+  handoffKeywords: z
+    .union([
+      z.array(z.string().trim().min(1).max(60)),
+      z.string().transform((value) => {
+        const trimmed = value.trim();
+        if (!trimmed || trimmed === '{}') return [] as string[];
+        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          const inner = trimmed.slice(1, -1);
+          if (!inner) return [] as string[];
+          return (inner.match(/("(?:\\.|[^"])*"|[^,]+)/g) ?? [])
+            .map((part) => {
+              const item = part.trim();
+              if (item.startsWith('"') && item.endsWith('"')) {
+                return item.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+              }
+              return item;
+            })
+            .filter(Boolean);
+        }
+        return trimmed.split(',').map((item) => item.trim()).filter(Boolean);
+      }),
+    ])
+    .pipe(z.array(z.string().trim().min(1).max(60)).max(50))
+    .default([]),
+  maxAutoMessages: z.coerce.number().int().min(1).max(100).default(40),
+  dailyRequestCap: z.coerce.number().int().min(10).max(20000).optional(),
 });
 
 export const automationRuleSchema = z.object({

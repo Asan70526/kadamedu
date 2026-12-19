@@ -1,26 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import {
-  ArrowRight,
-  Camera,
-  Clock,
-  Mail,
-  MapPin,
-  MessageCircle,
-  Phone,
-  Send,
-} from 'lucide-react';
+import { ArrowRight, Clock, Mail, MapPin, Phone } from 'lucide-react';
+import { BranchOpenStatus } from '@/components/branch-open-status';
 import { LeadForm } from '@/components/lead-form';
 import { PageHero } from '@/components/page-hero';
-import { localizeBranchName, localizeCourse } from '@/lib/content-i18n';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
-import {
-  formatPhoneForHref,
-  getSiteContent,
-  instagramHref,
-  telegramHref,
-  whatsappHref,
-} from '@/lib/site';
+import { SocialLinks } from '@/components/social-links';
+import { formatBranchAddress, localizeBranch, localizeCourse } from '@/lib/content-i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
+import { formatPhoneForHref, getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
   params,
@@ -33,10 +20,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.contacts.title,
     description: dict.meta.contacts.description,
-    alternates: {
-      canonical: `/${locale}/contacts`,
-      languages: localeAlternates('/contacts'),
-    },
+    alternates: pageAlternates(locale, '/contacts'),
   };
 }
 
@@ -49,16 +33,12 @@ export default async function ContactsPage({ params }: { params: Promise<{ local
 
   const formCourses = content.courses.map((course) => {
     const localized = localizeCourse(course, locale);
-    return { id: course.id, title: localized.title };
+    return { id: course.id, title: localized.title, slug: course.slug };
   });
-  const formBranches = content.branches.map((branch) => ({
-    id: branch.id,
-    title: localizeBranchName(branch.name, locale),
-  }));
-
-  const wa = whatsappHref(settings.whatsapp);
-  const tg = telegramHref(settings.telegram);
-  const ig = instagramHref(settings.instagram);
+  const formBranches = content.branches.map((branch) => {
+    const localized = localizeBranch(branch, locale);
+    return { id: branch.id, title: localized.name };
+  });
 
   const hasAnyContact = Boolean(
     settings.phone ||
@@ -122,15 +102,15 @@ export default async function ContactsPage({ params }: { params: Promise<{ local
                       </a>
                     </li>
                   ) : null}
-                  {settings.workHours ? (
-                    <li className="flex items-center justify-between gap-3 rounded-xl border border-ink-100 bg-ink-50/60 px-4 py-3">
-                      <span className="flex items-center gap-2 text-ink-500">
-                        <Clock className="h-4 w-4 text-brand-600" aria-hidden />
-                        {dict.common.workHours}
-                      </span>
-                      <span className="text-right font-bold text-ink-900">{settings.workHours}</span>
-                    </li>
-                  ) : null}
+                  <li className="rounded-xl border border-ink-100 bg-ink-50/60 px-4 py-3">
+                    <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-500">
+                      <Clock className="h-4 w-4 text-brand-600" aria-hidden />
+                      {dict.common.workHours}
+                    </span>
+                    <div className="mt-3">
+                      <BranchOpenStatus dict={dict} />
+                    </div>
+                  </li>
                   {settings.legalAddress ? (
                     <li className="flex items-center justify-between gap-3 rounded-xl border border-ink-100 bg-ink-50/60 px-4 py-3">
                       <span className="flex items-center gap-2 text-ink-500">
@@ -147,60 +127,31 @@ export default async function ContactsPage({ params }: { params: Promise<{ local
                 </p>
               )}
 
-              <div className="mt-5 flex flex-wrap gap-2">
-                {wa ? (
-                  <a
-                    href={wa}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
-                  >
-                    <MessageCircle className="h-4 w-4" aria-hidden />
-                    WhatsApp
-                  </a>
-                ) : null}
-                {tg ? (
-                  <a
-                    href={tg}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="inline-flex items-center gap-2 rounded-full border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-bold text-sky-800 transition hover:bg-sky-100"
-                  >
-                    <Send className="h-4 w-4" aria-hidden />
-                    Telegram
-                  </a>
-                ) : null}
-                {ig ? (
-                  <a
-                    href={ig}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="inline-flex items-center gap-2 rounded-full border border-pink-200 bg-pink-50 px-4 py-2 text-xs font-bold text-pink-800 transition hover:bg-pink-100"
-                  >
-                    <Camera className="h-4 w-4" aria-hidden />
-                    Instagram
-                  </a>
-                ) : null}
-              </div>
+              <SocialLinks
+                whatsapp={settings.whatsapp}
+                telegram={settings.telegram}
+                instagram={settings.instagram}
+                variant="pills"
+                className="mt-5"
+              />
             </div>
 
             <div className="rounded-[2rem] border border-ink-200 bg-card p-7 shadow-sm sm:p-8">
               <h2 className="text-xl font-extrabold text-ink-900">{dict.contacts.branchesTitle}</h2>
               {content.branches.length > 0 ? (
                 <ul className="mt-4 grid gap-3">
-                  {content.branches.map((branch) => (
+                  {content.branches.map((raw) => {
+                    const branch = localizeBranch(raw, locale);
+                    return (
                     <li key={branch.id}>
                       <Link
                         href={`/${locale}/branches`}
                         className="group flex items-center justify-between gap-3 rounded-xl border border-ink-100 bg-ink-50/60 px-4 py-3 transition hover:border-brand-200 hover:bg-brand-50"
                       >
                         <div>
-                          <p className="text-sm font-bold text-ink-900">
-                            {localizeBranchName(branch.name, locale)}
-                          </p>
+                          <p className="text-sm font-bold text-ink-900">{branch.name}</p>
                           <p className="mt-0.5 text-xs text-ink-500">
-                            {[branch.city, branch.address].filter(Boolean).join(', ') ||
-                              dict.branches.addressPending}
+                            {formatBranchAddress(branch, locale) || dict.branches.addressPending}
                           </p>
                         </div>
                         <ArrowRight
@@ -209,7 +160,8 @@ export default async function ContactsPage({ params }: { params: Promise<{ local
                         />
                       </Link>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="mt-4 text-sm text-ink-500">{dict.branches.emptyText}</p>

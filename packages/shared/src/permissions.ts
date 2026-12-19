@@ -63,6 +63,7 @@ const MANAGER_PERMISSIONS: Permission[] = [
   'content:read',
   'ai:read',
   'automation:read',
+  'analytics:view',
   'uploads:write',
 ];
 

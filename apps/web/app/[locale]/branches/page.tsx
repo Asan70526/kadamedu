@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
-import { ArrowRight, Clock, Mail, MapPin, MessageCircle, Navigation, Phone } from 'lucide-react';
+import Image from 'next/image';
+import { Mail, MapPin, MessageCircle, Navigation, Phone } from 'lucide-react';
+import { BranchMapEmbed } from '@/components/branch-map-embed';
+import { BranchOpenStatus } from '@/components/branch-open-status';
 import { EmptyState } from '@/components/empty-state';
 import { PageHero } from '@/components/page-hero';
-import { localizeBranchName } from '@/lib/content-i18n';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { localizeBranch } from '@/lib/content-i18n';
+import { PUBLIC_BRANCHES } from '@/lib/groups-catalog';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { formatPhoneForHref, getSiteContent, whatsappHref } from '@/lib/site';
 
 export async function generateMetadata({
@@ -18,10 +21,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.branches.title,
     description: dict.meta.branches.description,
-    alternates: {
-      canonical: `/${locale}/branches`,
-      languages: localeAlternates('/branches'),
-    },
+    alternates: pageAlternates(locale, '/branches'),
   };
 }
 
@@ -39,18 +39,22 @@ export default async function BranchesPage({ params }: { params: Promise<{ local
         subtitle={dict.branches.subtitle}
       />
 
-      <section className="container-page py-14 sm:py-20">
+      <section className="container-page py-16 sm:py-24">
         {content.branches.length > 0 ? (
-          <div className="grid gap-6 lg:grid-cols-2">
-            {content.branches.map((branch) => {
-              const name = localizeBranchName(branch.name, locale);
+          <div className="grid gap-10 xl:grid-cols-2 xl:gap-12">
+            {content.branches.map((raw) => {
+              const branch = localizeBranch(raw, locale);
+              const name = branch.name;
               const address = [branch.city, branch.address].filter(Boolean).join(', ');
+              const known = PUBLIC_BRANCHES.find((item) => item.slug === branch.slug);
               const mapUrl =
+                known?.mapSearchUrl ||
                 branch.mapEmbedUrl ||
                 (branch.lat != null && branch.lng != null
                   ? `https://www.google.com/maps?q=${branch.lat},${branch.lng}`
                   : '');
               const routeUrl =
+                known?.routeUrl ||
                 branch.routeUrl ||
                 (branch.lat != null && branch.lng != null
                   ? `https://www.google.com/maps/dir/?api=1&destination=${branch.lat},${branch.lng}`
@@ -65,29 +69,24 @@ export default async function BranchesPage({ params }: { params: Promise<{ local
                   {branch.photos.length > 0 ? (
                     <div className="grid grid-cols-2 gap-1">
                       {branch.photos.slice(0, 2).map((photo, index) => (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={`${photo}-${index}`}
-                          src={photo}
-                          alt={name}
-                          className="h-48 w-full object-cover"
-                          loading="lazy"
-                        />
+                        <div key={`${photo}-${index}`} className="relative h-48 w-full">
+                          <Image
+                            src={photo}
+                            alt={name}
+                            fill
+                            sizes="(max-width: 768px) 50vw, 400px"
+                            className="object-cover"
+                            loading="lazy"
+                          />
+                        </div>
                       ))}
                     </div>
-                  ) : (
-                    <div className="flex h-36 items-center justify-center bg-gradient-to-br from-brand-50 to-ink-100">
-                      <span className="flex items-center gap-2 rounded-full bg-card px-4 py-2 text-sm font-bold text-brand-700 shadow-sm">
-                        <MapPin className="h-4 w-4" aria-hidden />
-                        {name}
-                      </span>
-                    </div>
-                  )}
+                  ) : null}
 
-                  <div className="p-6 sm:p-8">
-                    <h2 className="text-2xl font-extrabold text-ink-900">{name}</h2>
+                  <div className="p-7 sm:p-9">
+                    <h2 className="text-2xl font-extrabold text-ink-900 sm:text-3xl">{name}</h2>
 
-                    <dl className="mt-5 grid gap-3 text-sm">
+                    <dl className="mt-7 grid gap-6 text-sm">
                       <div className="flex items-start gap-3">
                         <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
                         <div>
@@ -99,16 +98,11 @@ export default async function BranchesPage({ params }: { params: Promise<{ local
                           </dd>
                         </div>
                       </div>
-                      <div className="flex items-start gap-3">
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
-                        <div>
-                          <dt className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                            {dict.common.workHours}
-                          </dt>
-                          <dd className="mt-0.5 font-semibold text-ink-800">
-                            {branch.workHours || dict.branches.hoursPending}
-                          </dd>
-                        </div>
+                      <div>
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-400">
+                          {dict.common.workHours}
+                        </p>
+                        <BranchOpenStatus dict={dict} />
                       </div>
                       <div className="flex items-start gap-3">
                         <Phone className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden />
@@ -144,7 +138,7 @@ export default async function BranchesPage({ params }: { params: Promise<{ local
                       ) : null}
                     </dl>
 
-                    <div className="mt-6 flex flex-wrap gap-2">
+                    <div className="mt-8 flex flex-wrap gap-3">
                       {mapUrl ? (
                         <a
                           href={mapUrl}
@@ -194,16 +188,25 @@ export default async function BranchesPage({ params }: { params: Promise<{ local
           />
         )}
 
-        <div className="mt-10 flex flex-col items-start gap-4 rounded-3xl border border-amber-200 bg-amber-50 p-6 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm leading-relaxed text-amber-900">{dict.branches.note}</p>
-          <Link
-            href={`/${locale}/contacts#lead`}
-            className="group inline-flex shrink-0 items-center gap-2 rounded-full bg-amber-900 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-amber-950"
-          >
-            {dict.common.details}
-            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />
-          </Link>
-        </div>
+        <section className="mt-20">
+          <h2 className="text-2xl font-extrabold text-ink-900">{dict.groups.mapTitle}</h2>
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-500">{dict.groups.mapNote}</p>
+          <div className="mt-8 grid gap-8 xl:grid-cols-2">
+            {PUBLIC_BRANCHES.map((branch) => (
+              <BranchMapEmbed
+                key={branch.slug}
+                title={branch.shortName}
+                brandLabel={branch.brandLabel}
+                address={`${branch.city}, ${branch.address}`}
+                lat={branch.lat}
+                lng={branch.lng}
+                zoom={branch.mapZoom}
+                firmUrl={branch.mapSearchUrl}
+                openLabel={dict.branches.map}
+              />
+            ))}
+          </div>
+        </section>
       </section>
     </>
   );

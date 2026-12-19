@@ -20,13 +20,14 @@ const FALLBACK_SETTINGS: SiteSettings = {
 export const API_URL = (
   process.env.API_INTERNAL_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
-  'http://localhost:4000/api/v1'
+  'https://api.kadamedu.site/api/v1'
 ).replace(/\/+$/, '');
 
 export const getSiteContent = cache(async (): Promise<SiteContent> => {
   try {
-    const response = await fetch(`${API_URL}/public/site`, {
-      cache: 'no-store',
+    const response = await fetch(`${API_URL}/public/site?locale=ru`, {
+      next: { revalidate: 60 },
+      signal: AbortSignal.timeout(5_000),
       headers: { Accept: 'application/json' },
     });
 
@@ -72,8 +73,14 @@ export function whatsappHref(value: string): string {
 
 export function telegramHref(value: string): string {
   if (/^https?:\/\//i.test(value)) return value;
-  const handle = value.replace(/^@/, '').trim();
-  return handle ? `https://t.me/${handle}` : '';
+  const trimmed = value.replace(/^@/, '').trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  // Phone → t.me/+7… ; otherwise treat as @username
+  if (digits.length >= 10 && /^[\d+\s()-]+$/.test(trimmed)) {
+    return `https://t.me/+${digits}`;
+  }
+  return `https://t.me/${trimmed}`;
 }
 
 export function instagramHref(value: string): string {

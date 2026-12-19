@@ -1,13 +1,14 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import { LoaderCircle, Trash2, X } from 'lucide-react';
+import { BellRing, LoaderCircle, Trash2, X } from 'lucide-react';
 import {
   assignLead,
   commentLead,
   deleteLead,
   fetchLead,
   fetchManagers,
+  setLeadNextAction,
   updateLeadStatus,
   type Lead,
 } from '@/lib/api';
@@ -18,6 +19,27 @@ import { LEAD_STATUSES } from '@kadamedu/shared';
 
 const HIDDEN = new Set(['FIRST_CONTACT', 'TRIAL_BOOKED', 'TRIAL_COMPLETED']);
 const STATUSES = LEAD_STATUSES.filter((s) => !HIDDEN.has(s));
+
+/** ISO → value for <input type="datetime-local"> in the browser's time zone. */
+function toLocalInput(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Quick presets for the next contact: in 2 hours, tomorrow 10:00, in 3 days 10:00. */
+function presetDate(kind: '2h' | 'tomorrow' | '3d') {
+  const date = new Date();
+  if (kind === '2h') {
+    date.setHours(date.getHours() + 2, 0, 0, 0);
+  } else {
+    date.setDate(date.getDate() + (kind === 'tomorrow' ? 1 : 3));
+    date.setHours(10, 0, 0, 0);
+  }
+  return toLocalInput(date.toISOString());
+}
 
 type Props = {
   token: string;
@@ -43,6 +65,7 @@ export function LeadDrawer({
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [managerId, setManagerId] = useState('');
+  const [nextAction, setNextAction] = useState('');
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -60,6 +83,7 @@ export function LeadDrawer({
         setLead(data);
         setStatus(data.status);
         setManagerId(data.managerId ?? '');
+        setNextAction(toLocalInput(data.nextActionAt));
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Не удалось загрузить лид');
       } finally {
@@ -111,6 +135,27 @@ export function LeadDrawer({
     }
   }
 
+  async function saveNextAction(value: string) {
+    if (!lead) return;
+    setSaving(true);
+    setError('');
+    try {
+      const iso = value ? new Date(value).toISOString() : null;
+      const updated = await setLeadNextAction(token, lead.id, iso);
+      setLead(updated);
+      setNextAction(toLocalInput(updated.nextActionAt ?? iso));
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить напоминание');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const nextActionOverdue = Boolean(
+    lead?.nextActionAt && new Date(lead.nextActionAt).getTime() < Date.now(),
+  );
+
   async function onComment(event: FormEvent) {
     event.preventDefault();
     if (!lead || !comment.trim()) return;
@@ -161,12 +206,12 @@ export function LeadDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <button type="button" className="absolute inset-0 bg-black/40" aria-label="Закрыть" onClick={onClose} />
-      <aside className="relative flex h-full w-full max-w-md flex-col border-l border-ink-200 bg-card shadow-2xl">
+      <button type="button" className="absolute inset-0 bg-black/30" aria-label="Закрыть" onClick={onClose} />
+      <aside className="relative flex h-full w-full max-w-md flex-col border-l border-[var(--color-line)] bg-card shadow-2xl">
         <div className="flex items-center justify-between border-b border-ink-200 px-5 py-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Лид</p>
-            <h2 className="text-lg font-extrabold text-ink-900">
+            <p className="text-xs text-ink-400">Лид</p>
+            <h2 className="text-lg font-semibold text-ink-900">
               {lead ? `#${lead.number} · ${lead.parentName}` : 'Загрузка…'}
             </h2>
           </div>
@@ -231,7 +276,7 @@ export function LeadDrawer({
               </div>
 
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                <label className="crm-label">
                   Сменить статус
                 </label>
                 <div className="flex gap-2">
@@ -250,16 +295,73 @@ export function LeadDrawer({
                     type="button"
                     disabled={saving || status === lead.status}
                     onClick={() => void saveStatus()}
-                    className="rounded-xl bg-brand-600 px-4 text-sm font-bold text-white disabled:opacity-50"
+                    className="btn btn-primary"
                   >
                     OK
                   </button>
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <label className="flex items-center gap-1.5 crm-label">
+                  <BellRing className="h-3.5 w-3.5" />
+                  Следующее касание
+                  {nextActionOverdue ? (
+                    <span className="rounded-full bg-red-500 px-1.5 py-px text-[10px] normal-case tracking-normal text-white">
+                      просрочено
+                    </span>
+                  ) : null}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="datetime-local"
+                    value={nextAction}
+                    onChange={(e) => setNextAction(e.target.value)}
+                    className="crm-input"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving || nextAction === toLocalInput(lead.nextActionAt)}
+                    onClick={() => void saveNextAction(nextAction)}
+                    className="btn btn-primary"
+                  >
+                    OK
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ['2h', 'Через 2 часа'],
+                      ['tomorrow', 'Завтра 10:00'],
+                      ['3d', 'Через 3 дня'],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void saveNextAction(presetDate(kind))}
+                      className="chip"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  {lead.nextActionAt ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void saveNextAction('')}
+                      className="rounded-full px-2.5 py-1 text-xs font-semibold text-ink-400 hover:text-red-600 disabled:opacity-50"
+                    >
+                      Снять
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
               {canAssign ? (
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  <label className="crm-label">
                     Менеджер
                   </label>
                   <div className="flex gap-2">
@@ -279,7 +381,7 @@ export function LeadDrawer({
                       type="button"
                       disabled={saving || managerId === (lead.managerId ?? '')}
                       onClick={() => void saveAssign()}
-                      className="rounded-xl border border-ink-200 px-4 text-sm font-bold text-ink-700 disabled:opacity-50"
+                      className="btn btn-secondary"
                     >
                       OK
                     </button>
@@ -292,7 +394,7 @@ export function LeadDrawer({
               )}
 
               <form onSubmit={onComment} className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                <label className="crm-label">
                   Комментарий
                 </label>
                 <textarea
@@ -305,7 +407,7 @@ export function LeadDrawer({
                 <button
                   type="submit"
                   disabled={saving || !comment.trim()}
-                  className="rounded-xl bg-brand-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                  className="btn btn-primary"
                 >
                   Добавить
                 </button>
@@ -313,7 +415,7 @@ export function LeadDrawer({
 
               {activities.length > 0 ? (
                 <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-400">Заметки</h3>
+                  <h3 className="crm-label">Заметки</h3>
                   <ul className="mt-2 space-y-2">
                     {activities.slice(0, 12).map((row) => (
                       <li key={row.id} className="rounded-xl border border-ink-100 bg-ink-50 px-3 py-2 text-sm">
@@ -330,7 +432,7 @@ export function LeadDrawer({
 
               {history.length > 0 ? (
                 <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-400">История</h3>
+                  <h3 className="crm-label">История</h3>
                   <ul className="mt-2 space-y-2">
                     {history.slice(0, 12).map((row) => (
                       <li key={row.id} className="rounded-xl border border-ink-100 px-3 py-2 text-sm">

@@ -75,7 +75,9 @@ export class MessagingController {
     @Query('error_reason') errorReason: string | undefined,
     @Res() res: Response,
   ) {
-    const crmUrl = (process.env.CRM_PUBLIC_URL || 'http://localhost:3001').replace(/\/+$/, '');
+    const crmUrl = (
+      process.env.CRM_PUBLIC_URL || 'https://kadamedu-crm.asan70526.workers.dev'
+    ).replace(/\/+$/, '');
     const fail = (reason: string) =>
       res.redirect(
         `${crmUrl}/?tab=integrations&ig=error&reason=${encodeURIComponent(reason.slice(0, 64))}`,

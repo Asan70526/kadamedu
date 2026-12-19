@@ -86,6 +86,12 @@ export class LeadsController {
     return this.leads.board(user);
   }
 
+  @Get('board-summary')
+  @RequirePermissions('leads:read')
+  boardSummary(@CurrentUser() user: AuthUser) {
+    return this.leads.boardSummary(user);
+  }
+
   @Get(':id')
   @RequirePermissions('leads:read')
   get(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -134,6 +140,11 @@ export class LeadsController {
       body.note,
       body.lostReason,
       getRequestMeta(request),
+      {
+        lostReasonCode: body.lostReasonCode,
+        paymentPath: body.paymentPath,
+        wonReasonCode: body.wonReasonCode,
+      },
     );
   }
 

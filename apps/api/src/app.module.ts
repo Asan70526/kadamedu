@@ -29,6 +29,7 @@ import { MessagingModule } from './modules/integrations/messaging/messaging.modu
 import { AiModule } from './modules/ai/ai.module';
 import { AppointmentsModule } from './modules/appointments/appointments.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
+import { OquModule } from './modules/oqu/oqu.module';
 
 const rootEnvPath = join(__dirname, '../../../.env');
 
@@ -85,6 +86,7 @@ const rootEnvPath = join(__dirname, '../../../.env');
     ChannelsModule,
     MessagingModule,
     AiModule,
+    OquModule,
     AppointmentsModule,
     UploadsModule,
     AnalyticsModule,

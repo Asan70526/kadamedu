@@ -1,10 +1,18 @@
 import type { Metadata, Viewport } from 'next';
-import { headers } from 'next/headers';
+import { Manrope } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
-import { isLocale, type Locale } from '@/lib/i18n';
+import { PUBLIC_SITE_URL } from '@/lib/site-url';
 import './globals.css';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+const siteUrl = PUBLIC_SITE_URL;
+
+const manrope = Manrope({
+  // cyrillic-ext covers Kazakh letters (Қ, Ә, Ғ, Ң, Ү, Ұ, Ө, Һ, І)
+  subsets: ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext'],
+  display: 'swap',
+  variable: '--font-manrope',
+  preload: true,
+});
 
 const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('kadamedu-theme');if(t==='dark'){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark';document.documentElement.dataset.theme='dark';}}catch(e){}})();`;
 
@@ -35,17 +43,14 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const requestHeaders = await headers();
-  const raw = requestHeaders.get('x-kadamedu-locale') || 'ru';
-  const locale: Locale = isLocale(raw) ? raw : 'ru';
-
+/** Avoid headers() here — it forced full-app dynamic SSR and hurt TTFB/LCP. */
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang={locale} suppressHydrationWarning>
+    <html lang="ru" className={manrope.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
       </head>
-      <body className="min-h-screen bg-page text-ink-900 antialiased">
+      <body className={`${manrope.className} min-h-screen bg-page text-ink-900 antialiased`}>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

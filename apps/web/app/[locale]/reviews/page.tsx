@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, MessageSquareQuote, Star } from 'lucide-react';
 import { EmptyState } from '@/components/empty-state';
 import { PageHero } from '@/components/page-hero';
-import { getDictionary, isLocale, localeAlternates, type Locale } from '@/lib/i18n';
+import { getDictionary, isLocale, pageAlternates, type Locale } from '@/lib/i18n';
 import { getSiteContent } from '@/lib/site';
 
 export async function generateMetadata({
@@ -17,10 +17,7 @@ export async function generateMetadata({
   return {
     title: dict.meta.reviews.title,
     description: dict.meta.reviews.description,
-    alternates: {
-      canonical: `/${locale}/reviews`,
-      languages: localeAlternates('/reviews'),
-    },
+    alternates: pageAlternates(locale, '/reviews'),
   };
 }
 
@@ -77,7 +74,7 @@ export default async function ReviewsPage({ params }: { params: Promise<{ locale
               title={dict.reviews.emptyTitle}
               text={dict.reviews.emptyText}
               actionHref={`/${locale}/contacts#lead`}
-              actionLabel={dict.common.contactUs}
+              actionLabel={dict.common.bookTrial}
             />
             <div className="flex flex-col items-start gap-4 rounded-3xl border border-brand-100 bg-brand-50/60 p-6 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm leading-relaxed text-ink-600">{dict.reviews.note}</p>

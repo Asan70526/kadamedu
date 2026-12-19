@@ -1,9 +1,17 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
+  AlertCircle,
+  ArrowLeft,
+  BellDot,
+  Bot,
+  Headset,
   Camera,
   CheckCheck,
+  ChevronUp,
+  Clock3,
   FileText,
   Image as ImageIcon,
   LoaderCircle,
@@ -21,19 +29,24 @@ import {
   UserRound,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
-import { io, type Socket } from 'socket.io-client';
+import { QuickReplies, loadQuickReplies } from '@/components/quick-replies';
+import { statusColor, statusLabel } from '@/lib/labels';
+import { connectRealtime, type RealtimeSocket } from '@/lib/realtime';
 import {
   deleteConversation,
   fetchChannels,
   fetchConversation,
+  fetchConversationMessages,
   fetchConversationStats,
   fetchConversations,
-  getWsUrl,
   markConversationRead,
   mediaUrl,
   sendConversationMessage,
   takeoverConversation,
+  handoffToManager,
+  returnConversationToAi,
   uploadFile,
   type ChannelRow,
   type ChatAttachment,
@@ -42,6 +55,11 @@ import {
   type ConversationStats,
 } from '@/lib/api';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+
+const LeadDrawer = dynamic(
+  () => import('@/components/lead-drawer').then((m) => m.LeadDrawer),
+  { ssr: false },
+);
 
 const STICKERS = [
   '😀', '😁', '😂', '🤣', '😊', '😍', '😘', '😎', '🤔', '😢', '😭', '😡',
@@ -52,11 +70,48 @@ const STICKERS = [
 
 type Props = {
   token: string;
+  /** Current user's id, for the «Мои» filter and the «Взять себе» button. */
+  userId?: string;
   canSend?: boolean;
+  /** Whether the lead card opened from a chat may reassign the manager. */
+  canAssignLead?: boolean;
   onUnreadChange?: (unread: number) => void;
+  /** Open this chat (from a notification or a Telegram link); the nonce re-triggers the same id. */
+  openChatRequest?: { id: string; nonce: number } | null;
 };
 
 type Filter = '' | 'WHATSAPP' | 'TELEGRAM' | 'INSTAGRAM';
+/** «ИИ» = the assistant answers; «Менеджер» = a person handles the chat. */
+type ChatMode = 'AI' | 'MANAGER';
+const MODE_KEY = 'kadamedu.chats.mode';
+
+const HANDOFF_REASON: Record<string, string> = {
+  client_request: 'клиент просит менеджера',
+  complaint: 'жалоба / возврат',
+  payment: 'оплата, договор или скидка',
+  unsure: 'ИИ не уверен',
+  ai_failed: 'ИИ не смог ответить',
+  limit: 'лимит ответов ИИ',
+  manual: 'передан вручную',
+  manager_reply: 'менеджер ответил клиенту',
+  takeover: 'менеджер взял чат',
+};
+
+/** «ждёт 12 мин» / «ждёт 3 ч» for a manager chat with an unanswered client message. */
+function formatWaiting(since?: string | null) {
+  if (!since) return null;
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60_000));
+  if (!Number.isFinite(minutes)) return null;
+  if (minutes < 60) return `ждёт ${minutes} мин`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `ждёт ${hours} ч`;
+  return `ждёт ${Math.floor(hours / 24)} дн`;
+}
+
+function isOverdue(since: string | null | undefined, overdueHours: number) {
+  if (!since) return false;
+  return Date.now() - Date.parse(since) > overdueHours * 3_600_000;
+}
 
 const CHANNEL_META: Record<string, { label: string; icon: typeof Phone; color: string; soft: string }> = {
   WHATSAPP: {
@@ -84,6 +139,56 @@ function formatTime(value?: string | null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function dayKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function daysAgo(date: Date) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const then = new Date(date);
+  then.setHours(0, 0, 0, 0);
+  return Math.round((start.getTime() - then.getTime()) / 86_400_000);
+}
+
+/** Chat list time: today → 14:05, yesterday → «вчера», this week → weekday, else 03.11.26. */
+function formatListTime(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const ago = daysAgo(date);
+  if (ago <= 0) return formatTime(value);
+  if (ago === 1) return 'вчера';
+  if (ago < 7) return date.toLocaleDateString('ru-RU', { weekday: 'short' });
+  return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+/** Separator between days in a conversation. */
+function formatDayLabel(date: Date) {
+  const ago = daysAgo(date);
+  if (ago <= 0) return 'Сегодня';
+  if (ago === 1) return 'Вчера';
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'long',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+/** Append messages that are not in the list yet (socket and REST may both deliver one). */
+function mergeMessages(prev: ChatMessage[], incoming: ChatMessage[] = []) {
+  if (!incoming.length) return prev;
+  const seen = new Set(prev.map((m) => m.id));
+  const next = [...prev];
+  for (const msg of incoming) {
+    if (seen.has(msg.id)) continue;
+    seen.add(msg.id);
+    next.push(msg);
+  }
+  return next;
 }
 
 function initials(name?: string | null) {
@@ -126,7 +231,7 @@ function ContactAvatar({
   online?: boolean;
 }) {
   const src = mediaUrl(avatarUrl);
-  const box = size === 'lg' ? 'h-24 w-24 text-3xl' : size === 'sm' ? 'h-10 w-10 text-sm' : 'h-12 w-12 text-sm';
+  const box = size === 'lg' ? 'h-24 w-24 text-3xl' : size === 'sm' ? 'h-9 w-9 text-xs' : 'h-10 w-10 text-sm';
   const [broken, setBroken] = useState(false);
   return (
     <span className={`relative inline-flex ${box} shrink-0`}>
@@ -140,7 +245,7 @@ function ContactAvatar({
         />
       ) : (
         <span
-          className={`flex ${box} items-center justify-center rounded-full bg-[#dfe5e7] font-bold text-[#54656f] dark:bg-ink-200 dark:text-ink-700`}
+          className={`flex ${box} items-center justify-center rounded-full bg-ink-200 font-bold text-ink-600 dark:bg-ink-200 dark:text-ink-700`}
         >
           {initials(name)}
         </span>
@@ -168,12 +273,34 @@ function ChannelBadge({ type, size = 'sm' }: { type?: string | null; size?: 'sm'
   );
 }
 
-export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
+export function WazzupPanel({
+  token,
+  userId,
+  canSend = true,
+  canAssignLead = false,
+  onUnreadChange,
+  openChatRequest,
+}: Props) {
+  const [mode, setMode] = useState<ChatMode>(() => {
+    if (typeof window === 'undefined') return 'AI';
+    return window.localStorage.getItem(MODE_KEY) === 'MANAGER' ? 'MANAGER' : 'AI';
+  });
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(true);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   const [items, setItems] = useState<ConversationRow[]>([]);
   const [stats, setStats] = useState<ConversationStats | null>(null);
   const [channelFilter, setChannelFilter] = useState<Filter>('');
+  const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [leadDrawerId, setLeadDrawerId] = useState<string | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -192,7 +319,18 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const socketRef = useRef<Socket | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** How the next messages change should scroll: jump to bottom, or keep position after loading older. */
+  const scrollModeRef = useRef<{ mode: 'bottom' | 'keep'; prevHeight: number }>({
+    mode: 'bottom',
+    prevHeight: 0,
+  });
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Set when a chat opens: scroll to the newest message once its messages are rendered. */
+  const jumpToBottomRef = useRef(false);
+  /** Whether the user is reading the bottom of the chat (updated on scroll). */
+  const stickToBottomRef = useRef(true);
+  const socketRef = useRef<RealtimeSocket | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const channelFilterRef = useRef(channelFilter);
   const searchRef = useRef(search);
@@ -205,19 +343,36 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
   const recordTimerRef = useRef<number | null>(null);
   const sendingLockRef = useRef(false);
 
+  const listQueryRef = useRef({ unreadOnly, mineOnly });
+
   selectedIdRef.current = selectedId;
   channelFilterRef.current = channelFilter;
   searchRef.current = search;
+  listQueryRef.current = { unreadOnly, mineOnly };
+
+  // Wait for a pause in typing before searching, instead of a request per keystroke.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchInput), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const listQuery = useCallback(
+    () => ({
+      pageSize: 40,
+      channelType: channelFilterRef.current || undefined,
+      search: searchRef.current.trim() || undefined,
+      unreadOnly: listQueryRef.current.unreadOnly || undefined,
+      assignedUserId: listQueryRef.current.mineOnly && userId ? userId : undefined,
+      mode: modeRef.current,
+    }),
+    [userId],
+  );
 
   const refreshListSilent = useCallback(async () => {
     try {
       const [statsData, data] = await Promise.all([
         fetchConversationStats(token).catch(() => null),
-        fetchConversations(token, {
-          pageSize: 80,
-          channelType: channelFilterRef.current || undefined,
-          search: searchRef.current.trim() || undefined,
-        }),
+        fetchConversations(token, listQuery()),
       ]);
       if (statsData) {
         setStats(statsData);
@@ -227,25 +382,21 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
     } catch {
       /* keep current list */
     }
-  }, [token, onUnreadChange]);
+  }, [token, onUnreadChange, listQuery]);
 
   const loadList = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [channelRows, statsData] = await Promise.all([
+      // All three in parallel: the list no longer waits for channels and stats.
+      const [channelRows, statsData, data] = await Promise.all([
         fetchChannels(token).catch(() => [] as ChannelRow[]),
         fetchConversationStats(token).catch(() => null),
+        fetchConversations(token, listQuery()),
       ]);
       setChannels(channelRows);
       setStats(statsData);
       if (statsData) onUnreadChange?.(statsData.unread ?? 0);
-
-      const data = await fetchConversations(token, {
-        pageSize: 80,
-        channelType: channelFilter || undefined,
-        search: search.trim() || undefined,
-      });
       setItems(data.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось загрузить диалоги');
@@ -253,7 +404,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [token, channelFilter, search, onUnreadChange]);
+  }, [token, channelFilter, search, unreadOnly, mineOnly, mode, onUnreadChange, listQuery]);
 
   useEffect(() => {
     void loadList();
@@ -268,13 +419,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
 
   // Realtime inbox + open chat via Socket.IO
   useEffect(() => {
-    const socket = io(`${getWsUrl()}/realtime`, {
-      auth: { token },
-      transports: ['websocket', 'polling'],
-      reconnection: true,
-      reconnectionDelay: 1000,
-      reconnectionAttempts: 50,
-    });
+    const socket = connectRealtime(token);
     socketRef.current = socket;
 
     socket.on('connect', () => {
@@ -356,8 +501,41 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
         unreadCount?: number;
         lastMessagePreview?: string | null;
         client?: ConversationRow['client'];
+        aiEnabled?: boolean;
+        aiMode?: string;
+        status?: string;
+        assignedUserId?: string | null;
+        handoffAt?: string | null;
+        handoffReason?: string | null;
+        handoffSummary?: string | null;
       }) => {
         if (!payload?.id) {
+          void refreshListSilent();
+          return;
+        }
+        if (typeof payload.aiEnabled === 'boolean') {
+          // The chat moved between «ИИ» and «Менеджер»: refresh list + counters, update the open chat.
+          const handoff = {
+            aiEnabled: payload.aiEnabled,
+            ...(payload.aiMode ? { aiMode: payload.aiMode } : {}),
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.handoffAt !== undefined ? { handoffAt: payload.handoffAt } : {}),
+            ...(payload.handoffReason !== undefined ? { handoffReason: payload.handoffReason } : {}),
+            ...(payload.handoffSummary !== undefined ? { handoffSummary: payload.handoffSummary } : {}),
+            ...(payload.assignedUserId !== undefined ? { assignedUserId: payload.assignedUserId } : {}),
+          };
+          if (selectedIdRef.current === payload.id) {
+            setActive((prev) => (prev ? { ...prev, ...handoff } : prev));
+            if (payload.assignedUserId) {
+              void fetchConversation(token, payload.id)
+                .then((detail) => {
+                  if (selectedIdRef.current === payload.id) {
+                    setActive((prev) => (prev ? { ...prev, assignedUser: detail.assignedUser ?? null } : prev));
+                  }
+                })
+                .catch(() => undefined);
+            }
+          }
           void refreshListSilent();
           return;
         }
@@ -429,11 +607,13 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
       if (!id) return;
       void fetchConversation(token, id)
         .then((detail) => {
+          if (selectedIdRef.current !== id) return;
           setActive(detail);
-          setMessages(detail.messages ?? []);
+          // Merge, so older messages loaded with «Показать ранее» stay on screen.
+          setMessages((prev) => mergeMessages(prev, detail.messages ?? []));
         })
         .catch(() => undefined);
-    }, 8000);
+    }, 15_000);
 
     return () => {
       window.clearInterval(fallback);
@@ -451,15 +631,22 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
         socketRef.current.emit('conversation:unsubscribe', { conversationId: prevId });
       }
       setSelectedId(id);
+      selectedIdRef.current = id;
       setProfileOpen(false);
+      setQuickOpen(false);
       setChatLoading(true);
       if (socketRef.current?.connected) {
         socketRef.current.emit('conversation:subscribe', { conversationId: id });
       }
       try {
         const detail = await fetchConversation(token, id);
+        if (selectedIdRef.current !== id) return;
+        scrollModeRef.current = { mode: 'bottom', prevHeight: 0 };
+        jumpToBottomRef.current = true;
+        stickToBottomRef.current = true;
         setActive(detail);
         setMessages(detail.messages ?? []);
+        setHasMore(Boolean(detail.hasMoreMessages));
         void markConversationRead(token, id).catch(() => undefined);
         setItems((prev) =>
           prev.map((row) => (row.id === id ? { ...row, unreadCount: 0 } : row)),
@@ -473,28 +660,91 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
     [token],
   );
 
+  // A notification / Telegram link asked for a chat: show the «Менеджер» tab and open it.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, selectedId]);
+    if (!openChatRequest?.id) return;
+    setMode('MANAGER');
+    window.localStorage.setItem(MODE_KEY, 'MANAGER');
+    void openChat(openChatRequest.id);
+  }, [openChatRequest?.id, openChatRequest?.nonce, openChat]);
 
-  const filters = useMemo(() => {
-    const counts = {
-      ALL: items.length,
-      WHATSAPP: 0,
-      TELEGRAM: 0,
-      INSTAGRAM: 0,
-    };
-    // counts from channels list for filter chips — use channel catalog + current list
-    for (const row of channels) {
-      if (row.type in counts) counts[row.type as keyof typeof counts] += 0;
+  const loadOlder = useCallback(async () => {
+    const id = selectedIdRef.current;
+    const first = messages[0];
+    if (!id || !first || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const page = await fetchConversationMessages(token, id, { before: first.id, limit: 50 });
+      if (selectedIdRef.current !== id) return;
+      scrollModeRef.current = { mode: 'keep', prevHeight: scrollRef.current?.scrollHeight ?? 0 };
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...page.items.filter((m) => !seen.has(m.id)), ...prev];
+      });
+      setHasMore(page.hasMore);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить историю');
+    } finally {
+      setLoadingOlder(false);
     }
-    return [
-      { id: '' as Filter, label: 'Все' },
-      { id: 'WHATSAPP' as Filter, label: 'WhatsApp' },
-      { id: 'TELEGRAM' as Filter, label: 'Telegram' },
-      { id: 'INSTAGRAM' as Filter, label: 'Instagram' },
-    ];
-  }, [channels, items.length]);
+  }, [token, messages, loadingOlder]);
+
+  const scrollToBottom = useCallback(() => {
+    const box = scrollRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, []);
+
+  // After older messages are prepended keep the view where it was. When a chat has just been
+  // opened jump to the newest message; later, follow new messages only while the user is at the bottom.
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (!box || chatLoading) return;
+    const { mode, prevHeight } = scrollModeRef.current;
+    if (mode === 'keep') {
+      box.scrollTop += box.scrollHeight - prevHeight;
+      scrollModeRef.current = { mode: 'bottom', prevHeight: 0 };
+      return;
+    }
+    if (jumpToBottomRef.current || stickToBottomRef.current) {
+      jumpToBottomRef.current = false;
+      stickToBottomRef.current = true;
+      scrollToBottom();
+    }
+  }, [messages, selectedId, chatLoading, scrollToBottom]);
+
+  /** Photos and videos change height as they load: keep the bottom in view if the user was there. */
+  const onMediaLoad = useCallback(() => {
+    if (stickToBottomRef.current) scrollToBottom();
+  }, [scrollToBottom]);
+
+  const filters: Array<{ id: Filter; label: string }> = [
+    { id: '', label: 'Все' },
+    { id: 'WHATSAPP', label: 'WhatsApp' },
+    { id: 'TELEGRAM', label: 'Telegram' },
+    { id: 'INSTAGRAM', label: 'Instagram' },
+  ];
+
+  const quickQuery = draft.startsWith('/') ? draft.slice(1) : '';
+  const showQuick = canSend && (quickOpen || (draft.startsWith('/') && !draft.includes('\n')));
+
+  function pickQuickReply(text: string) {
+    setDraft(text);
+    setQuickOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 0);
+  }
+
+  function closeChat() {
+    const prevId = selectedIdRef.current;
+    if (prevId && socketRef.current?.connected) {
+      socketRef.current.emit('conversation:unsubscribe', { conversationId: prevId });
+    }
+    setSelectedId(null);
+    setActive(null);
+    setMessages([]);
+    setProfileOpen(false);
+  }
+
+  const assignedToMe = Boolean(userId && active?.assignedUser?.id === userId);
 
   function askDeleteChat(id: string) {
     setMenuId(null);
@@ -515,7 +765,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
         setActive(null);
         setMessages([]);
       }
-      await loadList();
+      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось удалить чат');
       setPendingDeleteId(null);
@@ -531,6 +781,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
     if (!selectedId || !canSend || sendingLockRef.current) return;
     if (!payload.text?.trim() && !(payload.attachments?.length)) return;
     sendingLockRef.current = true;
+    stickToBottomRef.current = true;
     setSending(true);
     setError('');
     setAttachOpen(false);
@@ -539,17 +790,8 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
       const result = await sendConversationMessage(token, selectedId, payload);
       setDraft('');
       // Merge by id — socket message.new may arrive first or second.
-      setMessages((prev) => {
-        const incoming = result.messages ?? [];
-        if (!incoming.length) return prev;
-        const next = [...prev];
-        for (const msg of incoming) {
-          if (next.some((m) => m.id === msg.id)) continue;
-          next.push(msg);
-        }
-        return next;
-      });
-      await loadList();
+      setMessages((prev) => mergeMessages(prev, result.messages));
+      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить');
     } finally {
@@ -586,8 +828,12 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
         attachments,
       });
       setDraft('');
-      setMessages((prev) => [...prev, ...(result.messages ?? [])]);
-      await loadList();
+      setMessages((prev) => mergeMessages(prev, result.messages));
+      if (active?.aiEnabled !== false) {
+        // Writing to the client takes the chat from the AI («Менеджер» tab, autoreply off).
+        setActive((prev) => (prev ? { ...prev, aiEnabled: false, aiMode: 'MANUAL' } : prev));
+      }
+      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить');
     } finally {
@@ -600,9 +846,47 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
     try {
       await takeoverConversation(token, selectedId);
       await openChat(selectedId);
-      await loadList();
+      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось перехватить диалог');
+    }
+  }
+
+  function switchMode(next: ChatMode) {
+    if (next === mode) return;
+    setMode(next);
+    window.localStorage.setItem(MODE_KEY, next);
+  }
+
+  async function onHandoff() {
+    if (!selectedId) return;
+    setHandoffBusy(true);
+    try {
+      await handoffToManager(token, selectedId);
+      const detail = await fetchConversation(token, selectedId);
+      setActive(detail);
+      setMessages((prev) => mergeMessages(prev, detail.messages ?? []));
+      void refreshListSilent();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось передать менеджеру');
+    } finally {
+      setHandoffBusy(false);
+    }
+  }
+
+  async function onReturnToAi() {
+    if (!selectedId) return;
+    setHandoffBusy(true);
+    try {
+      await returnConversationToAi(token, selectedId);
+      setActive((prev) => (prev
+        ? { ...prev, aiEnabled: true, aiMode: 'AUTO', handoffAt: null, handoffReason: null, handoffSummary: null }
+        : prev));
+      void refreshListSilent();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось вернуть чат ИИ');
+    } finally {
+      setHandoffBusy(false);
     }
   }
 
@@ -700,8 +984,8 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
           },
         ],
       });
-      setMessages((prev) => [...prev, ...(result.messages ?? [])]);
-      await loadList();
+      setMessages((prev) => mergeMessages(prev, result.messages));
+      void refreshListSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отправить голосовое');
     } finally {
@@ -719,38 +1003,83 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
   }, []);
 
   return (
-    <div className="flex h-[calc(100vh-1.5rem)] min-h-[560px] flex-col gap-3">
+    <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] flex-col gap-3 md:h-[calc(100dvh-2rem)] md:min-h-[560px]">
       {error ? (
-        <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
-          {error}
-        </p>
+        <div className="flex items-start justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+          <p>{error}</p>
+          <button
+            type="button"
+            aria-label="Скрыть"
+            onClick={() => setError('')}
+            className="shrink-0 rounded-full p-0.5 hover:bg-red-100 dark:hover:bg-red-900/40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       ) : null}
 
-      <div className="wa-shell grid min-h-0 flex-1 overflow-hidden md:grid-cols-[360px_1fr]">
-        <aside className="wa-panel flex min-h-0 flex-col border-r border-[#d1d7db] dark:border-[#222d34]">
-          <div className="wa-panel-soft border-b border-[#e9edef] px-4 py-3 dark:border-[#222d34]">
+      <div className="wa-shell grid min-h-0 flex-1 overflow-hidden md:grid-cols-[340px_1fr] lg:grid-cols-[380px_1fr]">
+        {/* On phones only one pane is shown: the list, or the open chat. */}
+        <aside
+          className={`wa-panel min-h-0 flex-col border-r border-[var(--color-line)] ${
+            selectedId ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          <div className="wa-panel-soft border-b border-[var(--color-line)] px-4 py-3">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-[22px] font-semibold tracking-tight text-[#111b21] dark:text-[#e9edef]">
+              <h2 className="text-lg font-semibold tracking-tight text-ink-900">
                 Чаты
               </h2>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${
-                  live
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-[#00a884]'
-                    : 'bg-amber-500/15 text-amber-600'
-                }`}
+                title={live ? 'Новые сообщения приходят мгновенно' : 'Переподключение…'}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-400"
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-[#00a884]' : 'bg-amber-500'}`} />
-                {live ? 'онлайн' : 'сеть…'}
+                <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-emerald-500' : 'animate-pulse bg-amber-500'}`} />
+                {live ? 'онлайн' : 'подключение…'}
               </span>
             </div>
+            <div className="segmented mb-3 grid w-full grid-cols-2" role="tablist" aria-label="Кто ведёт чаты">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'AI'}
+                data-active={mode === 'AI'}
+                onClick={() => switchMode('AI')}
+                className="inline-flex items-center justify-center gap-1.5"
+              >
+                <Bot className="h-3.5 w-3.5" />
+                ИИ
+                {stats?.ai ? <span className="text-[11px] text-ink-400">{stats.ai}</span> : null}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'MANAGER'}
+                data-active={mode === 'MANAGER'}
+                onClick={() => switchMode('MANAGER')}
+                className="inline-flex items-center justify-center gap-1.5"
+              >
+                <Headset className="h-3.5 w-3.5" />
+                Менеджер
+                {stats?.managerWaiting ? (
+                  <span
+                    title="Клиенты ждут ответа"
+                    className="min-w-[18px] rounded-full bg-red-500 px-1.5 text-[10px] font-semibold leading-[18px] text-white"
+                  >
+                    {stats.managerWaiting}
+                  </span>
+                ) : stats?.manager ? (
+                  <span className="text-[11px] text-ink-400">{stats.manager}</span>
+                ) : null}
+              </button>
+            </div>
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8696a0]" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-500" />
               <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск или новый чат"
-                className="w-full rounded-lg border-0 bg-white py-2.5 pl-9 pr-3 text-sm text-[#111b21] outline-none placeholder:text-[#8696a0] dark:bg-[#111b21] dark:text-[#e9edef]"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Поиск по имени или телефону"
+                className="w-full rounded-lg border-0 bg-white py-2.5 pl-9 pr-3 text-sm text-ink-900 outline-none placeholder:text-ink-500 dark:bg-card dark:text-ink-900"
               />
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
@@ -772,26 +1101,73 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setUnreadOnly((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-semibold transition ${
+                  unreadOnly ? 'wa-chip-active' : 'wa-chip hover:opacity-90'
+                }`}
+              >
+                <BellDot className="h-3 w-3" />
+                Непрочитанные
+              </button>
+              {userId ? (
+                <button
+                  type="button"
+                  onClick={() => setMineOnly((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-semibold transition ${
+                    mineOnly ? 'wa-chip-active' : 'wa-chip hover:opacity-90'
+                  }`}
+                >
+                  <UserRound className="h-3 w-3" />
+                  Мои
+                </button>
+              ) : null}
             </div>
             {stats ? (
-              <p className="mt-2.5 text-[11px] text-[#8696a0]">
-                Открыто {stats.open} · непрочитано {stats.unread}
+              <p className="mt-2.5 text-[11px] text-ink-500">
+                {mode === 'MANAGER'
+                  ? `У менеджеров ${stats.manager ?? 0} · ждут ответа ${stats.managerWaiting ?? 0}${
+                      stats.managerOverdue ? ` · просрочено ${stats.managerOverdue}` : ''
+                    }`
+                  : `Ведёт ИИ ${stats.ai ?? 0} · непрочитано ${stats.unread}`}
               </p>
             ) : null}
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             {loading ? (
-              <div className="flex justify-center py-16 text-[#8696a0]">
+              <div className="flex justify-center py-16 text-ink-500">
                 <LoaderCircle className="h-6 w-6 animate-spin" />
+              </div>
+            ) : items.length === 0 && (search || unreadOnly || mineOnly || channelFilter) ? (
+              <div className="px-6 py-16 text-center">
+                <Search className="mx-auto h-9 w-9 text-ink-500" />
+                <p className="mt-3 text-sm font-semibold text-ink-900 dark:text-ink-900">Ничего не найдено</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSearch('');
+                    setUnreadOnly(false);
+                    setMineOnly(false);
+                    setChannelFilter('');
+                  }}
+                  className="mt-2 text-xs font-semibold text-brand-600 hover:underline"
+                >
+                  Сбросить фильтры
+                </button>
               </div>
             ) : items.length === 0 ? (
               <div className="px-6 py-16 text-center">
-                <MessageSquare className="mx-auto h-10 w-10 text-[#8696a0]" />
-                <p className="mt-3 text-sm font-semibold text-[#111b21] dark:text-[#e9edef]">Пока нет диалогов</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#8696a0]">
-                  Подключите WhatsApp / Telegram / Instagram в меню «ключ» слева внизу.
-                  После сканирования QR (или Meta OAuth) входящие появятся здесь.
+                <MessageSquare className="mx-auto h-10 w-10 text-ink-500" />
+                <p className="mt-3 text-sm font-semibold text-ink-900 dark:text-ink-900">
+                  {mode === 'MANAGER' ? 'Нет чатов для менеджера' : 'Пока нет диалогов'}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  {mode === 'MANAGER'
+                    ? 'Сюда попадают чаты, которые ИИ передал менеджеру, и те, где менеджер ответил сам.'
+                    : 'Здесь чаты, на которые отвечает ИИ-ассистент. Сообщения из WhatsApp, Telegram и Instagram появятся автоматически.'}
                 </p>
               </div>
             ) : (
@@ -801,8 +1177,8 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                 return (
                   <div
                     key={row.id}
-                    className={`relative flex items-stretch border-b border-[#f0f2f5] dark:border-[#222d34]/40 ${
-                      selected ? 'wa-row-active' : 'hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/55'
+                    className={`relative flex items-stretch border-b border-[var(--color-line)] ${
+                      selected ? 'wa-row-active' : 'hover:bg-ink-50 dark:hover:bg-ink-100/55'
                     }`}
                   >
                     <button
@@ -828,20 +1204,54 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                           <span className="truncate font-semibold text-ink-900">
                             {row.client?.parentName ?? 'Без имени'}
                           </span>
-                          <span className="shrink-0 text-[11px] text-ink-400">
-                            {formatTime(row.lastMessageAt)}
+                          <span
+                            className={`shrink-0 text-[11px] ${
+                              row.unreadCount ? 'font-semibold text-brand-600' : 'text-ink-400'
+                            }`}
+                          >
+                            {formatListTime(row.lastMessageAt)}
                           </span>
                         </span>
                         <span className="mt-0.5 flex items-center justify-between gap-2">
-                          <span className="truncate text-xs text-ink-500">
+                          <span
+                            className={`truncate text-xs ${
+                              row.unreadCount ? 'font-medium text-ink-800' : 'text-ink-500'
+                            }`}
+                          >
                             {row.lastMessagePreview || 'Нет сообщений'}
                           </span>
                           {row.unreadCount ? (
-                            <span className="rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                              {row.unreadCount}
+                            <span className="min-w-[20px] rounded-full bg-brand-600 px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">
+                              {row.unreadCount > 99 ? '99+' : row.unreadCount}
                             </span>
                           ) : null}
                         </span>
+                        {row.aiEnabled === false && row.waitingSince ? (
+                          <span className="mt-1 flex items-center gap-1.5 text-[10px] font-semibold">
+                            {isOverdue(row.waitingSince, stats?.overdueHours ?? 24) ? (
+                              <span className="rounded bg-red-600 px-1.5 py-0.5 text-white">просрочен</span>
+                            ) : null}
+                            <span className="text-red-600">{formatWaiting(row.waitingSince)}</span>
+                          </span>
+                        ) : null}
+                        {row.lead || row.assignedUser ? (
+                          <span className="mt-1 flex items-center gap-1.5 text-[10px] text-ink-400">
+                            {row.lead ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-ink-500">
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ background: statusColor(row.lead.status) }}
+                                />
+                                {statusLabel(row.lead.status)}
+                              </span>
+                            ) : null}
+                            {row.assignedUser ? (
+                              <span className="truncate">
+                                ведёт {row.assignedUser.id === userId ? 'вы' : row.assignedUser.name}
+                              </span>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </span>
                     </button>
 
@@ -884,45 +1294,36 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
             )}
           </div>
 
-          <div className="wa-panel-soft flex items-center justify-center gap-3 border-t border-[#e9edef] px-3 py-2.5 dark:border-[#222d34]">
-            {(['WHATSAPP', 'TELEGRAM', 'INSTAGRAM'] as const).map((type) => {
-              const meta = CHANNEL_META[type];
-              const Icon = meta.icon;
-              const activeFilter = channelFilter === type;
-              const hasChannel = channels.some((c) => c.type === type);
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  title={meta.label}
-                  onClick={() => setChannelFilter(activeFilter ? '' : type)}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full text-white shadow-md transition ${meta.color} ${
-                    activeFilter ? 'ring-2 ring-[#00a884] ring-offset-2 ring-offset-transparent dark:ring-offset-[#111b21]' : ''
-                  } ${hasChannel ? 'opacity-100' : 'opacity-40'}`}
-                >
-                  <Icon className="h-4 w-4" />
-                </button>
-              );
-            })}
-          </div>
         </aside>
 
-        <section className="relative flex min-h-0 flex-col bg-[#efeae2] dark:bg-[#0b141a]">
+        <section
+          className={`relative min-h-0 flex-col bg-page dark:bg-page ${
+            selectedId ? 'flex' : 'hidden md:flex'
+          }`}
+        >
           <div className="wa-wallpaper pointer-events-none absolute inset-0 opacity-100" />
 
           {!selectedId ? (
             <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <div className="rounded-full bg-white/80 p-6 shadow-[0_8px_30px_rgba(11,20,26,0.12)] dark:bg-[#202c33]/90">
-                <MessageSquare className="h-14 w-14 text-[#00a884]" />
+              <div className="rounded-2xl border border-[var(--color-line)] bg-card p-4">
+                <MessageSquare className="h-7 w-7 text-ink-400" />
               </div>
-              <h2 className="mt-5 text-2xl font-semibold text-[#111b21] dark:text-[#e9edef]">KADAMEDU Чаты</h2>
-              <p className="mt-2 max-w-md text-sm text-[#667781] dark:text-[#8696a0]">
-                Выберите диалог слева. Сообщения, голос, фото и стикеры — как в WhatsApp.
+              <h2 className="mt-4 text-base font-semibold text-ink-900">Выберите диалог</h2>
+              <p className="mt-1 max-w-sm text-[13px] text-ink-500">
+                Здесь появится переписка с клиентом из WhatsApp, Telegram или Instagram.
               </p>
             </div>
           ) : (
             <>
-              <header className="wa-panel-soft relative z-10 flex items-center gap-3 border-b border-[#d1d7db] px-4 py-2.5 dark:border-[#222d34]">
+              <header className="wa-panel-soft relative z-10 flex items-center gap-2 border-b border-[var(--color-line)] px-2 py-2.5 sm:gap-3 sm:px-4">
+                <button
+                  type="button"
+                  aria-label="К списку чатов"
+                  onClick={closeChat}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-600 hover:bg-black/5 md:hidden dark:text-ink-600"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setProfileOpen(true)}
@@ -936,15 +1337,15 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                       avatarUrl={active?.client?.avatarUrl}
                       online={active?.client?.online}
                     />
-                    <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-white p-0.5 dark:bg-[#202c33]">
+                    <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-white p-0.5 dark:bg-ink-100">
                       <ChannelBadge type={active?.channel?.type} />
                     </span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[16px] font-semibold text-[#111b21] dark:text-[#e9edef]">
+                    <span className="block truncate text-[16px] font-semibold text-ink-900 dark:text-ink-900">
                       {active?.client?.parentName ?? 'Диалог'}
                     </span>
-                    <span className="block truncate text-xs text-[#667781] dark:text-[#8696a0]">
+                    <span className="block truncate text-xs text-ink-500 dark:text-ink-500">
                       {formatLastSeen(active?.client?.online, active?.client?.lastSeenAt) ||
                         active?.client?.phone ||
                         'номер уточняется…'}
@@ -955,26 +1356,122 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                     </span>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void onTakeover()}
-                  className="inline-flex items-center gap-1 rounded-full border border-transparent bg-white/90 px-3 py-1.5 text-xs font-semibold text-[#111b21] shadow-sm dark:bg-[#111b21] dark:text-[#e9edef]"
-                >
-                  <UserRound className="h-3.5 w-3.5" />
-                  Взять себе
-                </button>
+                {active?.lead ? (
+                  <button
+                    type="button"
+                    title="Открыть карточку лида"
+                    onClick={() => setLeadDrawerId(active.lead?.id ?? null)}
+                    className="inline-flex max-w-[45%] shrink-0 items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1.5 text-xs font-semibold text-ink-900 shadow-sm hover:bg-white dark:bg-card dark:text-ink-900"
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ background: statusColor(active.lead.status) }}
+                    />
+                    <span className="truncate">
+                      Лид #{active.lead.number} · {statusLabel(active.lead.status)}
+                    </span>
+                  </button>
+                ) : null}
+                {assignedToMe ? (
+                  <span className="hidden shrink-0 items-center gap-1 rounded-full bg-ink-100 px-3 py-1.5 text-xs font-medium text-ink-600 sm:inline-flex">
+                    <UserRound className="h-3.5 w-3.5" />
+                    Вы ведёте
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    title={
+                      active?.assignedUser
+                        ? `Сейчас ведёт: ${active.assignedUser.name}`
+                        : 'Назначить диалог на себя'
+                    }
+                    onClick={() => void onTakeover()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent bg-white/90 px-3 py-1.5 text-xs font-semibold text-ink-900 shadow-sm dark:bg-card dark:text-ink-900"
+                  >
+                    <UserRound className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {active?.assignedUser ? `Ведёт ${active.assignedUser.name.split(' ')[0]} · Взять себе` : 'Взять себе'}
+                    </span>
+                  </button>
+                )}
                 {selectedId ? (
                   <button
                     type="button"
                     title="Удалить чат"
+                    aria-label="Удалить чат"
                     onClick={() => askDeleteChat(selectedId)}
-                    className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-white/90 px-3 py-1.5 text-xs font-semibold text-red-600 shadow-sm dark:bg-[#111b21]"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-red-500/30 bg-white/90 px-2.5 py-1.5 text-xs font-semibold text-red-600 shadow-sm dark:bg-card"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Удалить
+                    <span className="hidden lg:inline">Удалить</span>
                   </button>
                 ) : null}
               </header>
+
+              {active ? (
+                <div
+                  className={`relative z-10 border-b border-[var(--color-line)] px-4 py-2 text-[13px] ${
+                    active.aiEnabled === false ? 'bg-amber-50 dark:bg-amber-950/30' : 'bg-card'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    {active.aiEnabled === false ? (
+                      <>
+                        <Headset className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                        <span className="min-w-0 flex-1 text-ink-800">
+                          <span className="font-semibold">Чат у менеджера</span>
+                          {active.handoffReason ? ` · ${HANDOFF_REASON[active.handoffReason] ?? active.handoffReason}` : ''}
+                          {active.assignedUser ? ` · ведёт ${active.assignedUser.id === userId ? 'вы' : active.assignedUser.name}` : ' · пока никто не взял'}
+                          <span className="text-ink-500"> — ИИ не отвечает клиенту</span>
+                        </span>
+                        {active.handoffSummary ? (
+                          <button
+                            type="button"
+                            onClick={() => setSummaryOpen((v) => !v)}
+                            className="text-xs font-semibold text-amber-800 hover:underline dark:text-amber-200"
+                          >
+                            {summaryOpen ? 'Скрыть сводку' : 'Сводка'}
+                          </button>
+                        ) : null}
+                        {canSend ? (
+                          <button
+                            type="button"
+                            disabled={handoffBusy}
+                            onClick={() => void onReturnToAi()}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            {handoffBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-3.5 w-3.5" />}
+                            Вернуть ИИ
+                          </button>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <Bot className="h-4 w-4 shrink-0 text-brand-600" />
+                        <span className="min-w-0 flex-1 text-ink-600">
+                          Отвечает ИИ-ассистент. Если вы напишете клиенту, чат перейдёт к менеджеру.
+                        </span>
+                        {canSend ? (
+                          <button
+                            type="button"
+                            disabled={handoffBusy}
+                            onClick={() => void onHandoff()}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            {handoffBusy ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Headset className="h-3.5 w-3.5" />}
+                            Передать менеджеру
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                  {active.aiEnabled === false && active.handoffSummary && summaryOpen ? (
+                    <p className="mt-2 whitespace-pre-wrap rounded-lg border border-amber-200 bg-white/70 px-3 py-2 text-[12.5px] leading-relaxed text-ink-800 dark:border-amber-900/50 dark:bg-card">
+                      {active.handoffSummary}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {profileOpen && active ? (
                 <div className="absolute inset-0 z-30 flex justify-end bg-black/30">
@@ -1030,9 +1527,22 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                         {active.lead ? (
                           <div>
                             <dt className="text-xs uppercase tracking-wide text-ink-400">Лид</dt>
-                            <dd className="mt-0.5 font-medium text-ink-900">
-                              #{active.lead.number} · {active.lead.status}
+                            <dd className="mt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setLeadDrawerId(active.lead?.id ?? null)}
+                                className="font-medium text-brand-600 hover:underline"
+                              >
+                                #{active.lead.number} · {statusLabel(active.lead.status)}
+                                {active.lead.course?.title ? ` · ${active.lead.course.title}` : ''}
+                              </button>
                             </dd>
+                          </div>
+                        ) : null}
+                        {active.assignedUser ? (
+                          <div>
+                            <dt className="text-xs uppercase tracking-wide text-ink-400">Ведёт</dt>
+                            <dd className="mt-0.5 font-medium text-ink-900">{active.assignedUser.name}</dd>
                           </div>
                         ) : null}
                       </dl>
@@ -1045,19 +1555,49 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                 </div>
               ) : null}
 
-              <div className="relative z-10 min-h-0 flex-1 space-y-1.5 overflow-y-auto px-4 py-3">
+              <div
+                ref={scrollRef}
+                onScroll={(e) => {
+                  const box = e.currentTarget;
+                  stickToBottomRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+                }}
+                className="relative z-10 min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-3 sm:px-6"
+              >
+                {!chatLoading && hasMore ? (
+                  <div className="flex justify-center pb-1">
+                    <button
+                      type="button"
+                      disabled={loadingOlder}
+                      onClick={() => void loadOlder()}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm hover:bg-white disabled:opacity-60 dark:bg-ink-100 dark:text-ink-600"
+                    >
+                      {loadingOlder ? (
+                        <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                      Показать ранее
+                    </button>
+                  </div>
+                ) : null}
                 {chatLoading ? (
                   <div className="flex justify-center py-20 text-ink-400">
                     <LoaderCircle className="h-6 w-6 animate-spin" />
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="flex justify-center py-16">
-                    <p className="rounded-lg bg-white/80 px-4 py-2 text-xs text-ink-500 shadow-sm dark:bg-[#202c33] dark:text-[#8696a0]">
+                    <p className="rounded-lg bg-white/80 px-4 py-2 text-xs text-ink-500 shadow-sm dark:bg-ink-100 dark:text-ink-500">
                       Нет сообщений в этом диалоге
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg) => {
+                  messages.map((msg, index) => {
+                    const when = new Date(msg.sentAt || msg.createdAt || '');
+                    const prevMsg = messages[index - 1];
+                    const prevWhen = prevMsg ? new Date(prevMsg.sentAt || prevMsg.createdAt || '') : null;
+                    const newDay =
+                      !Number.isNaN(when.getTime()) &&
+                      (!prevWhen || Number.isNaN(prevWhen.getTime()) || dayKey(prevWhen) !== dayKey(when));
                     const mine = msg.direction === 'OUTBOUND' && !msg.isInternalNote;
                     const note = msg.isInternalNote;
                     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
@@ -1066,17 +1606,24 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                       !attachments.length &&
                       /^[\p{Extended_Pictographic}\uFE0F\u200D\s]+$/u.test(msg.text.trim());
                     return (
+                      <div key={msg.id}>
+                      {newDay ? (
+                        <div className="sticky top-0 z-10 flex justify-center py-1.5">
+                          <span className="rounded-full border border-[var(--color-line)] bg-card px-3 py-0.5 text-[11px] font-medium text-ink-500">
+                            {formatDayLabel(when)}
+                          </span>
+                        </div>
+                      ) : null}
                       <div
-                        key={msg.id}
                         className={`flex ${mine || note ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
-                          className={`max-w-[78%] overflow-hidden rounded-lg px-2.5 py-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,0.13)] ${
+                          className={`max-w-[88%] overflow-hidden sm:max-w-[68%] rounded-2xl px-3 py-2 ${
                             note
-                              ? 'bg-amber-100 text-amber-950 dark:bg-amber-950/50 dark:text-amber-100'
+                              ? 'rounded-br-md border border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100'
                               : mine
-                                ? 'wa-bubble-out rounded-tr-none'
-                                : 'wa-bubble-in rounded-tl-none'
+                                ? 'wa-bubble-out rounded-br-md'
+                                : 'wa-bubble-in rounded-bl-md'
                           }`}
                         >
                           {note ? (
@@ -1094,6 +1641,8 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                                   key={`${msg.id}-a-${idx}`}
                                   src={src}
                                   alt={file.name || 'фото'}
+                                  loading="lazy"
+                                  onLoad={onMediaLoad}
                                   className="-mx-1 mb-1 max-h-64 max-w-full rounded-md object-cover"
                                 />
                               );
@@ -1104,6 +1653,8 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                                   key={`${msg.id}-a-${idx}`}
                                   src={src}
                                   controls
+                                  preload="metadata"
+                                  onLoadedMetadata={onMediaLoad}
                                   className="-mx-1 mb-1 max-h-64 max-w-full rounded-md"
                                 />
                               );
@@ -1143,19 +1694,33 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                           ) : null}
                           <p
                             className={`mt-0.5 flex items-center justify-end gap-1 text-[10px] ${
-                              mine ? 'text-ink-500/80 dark:text-white/55' : 'text-ink-400'
+                              mine && !note ? 'text-white/70' : 'text-ink-400'
                             }`}
                           >
                             {formatTime(msg.sentAt || msg.createdAt)}
-                            {mine ? (
+                            {mine && !note && msg.status === 'PENDING' ? (
+                              <span className="flex items-center gap-0.5" title="Ещё не отправлено: уйдёт, когда канал будет в сети">
+                                <Clock3 className="h-3 w-3" />
+                                в очереди
+                              </span>
+                            ) : mine && !note && msg.status === 'FAILED' ? (
+                              <span
+                                className="flex items-center gap-0.5 rounded bg-red-500/90 px-1 text-white"
+                                title="Сообщение не отправлено"
+                              >
+                                <AlertCircle className="h-3 w-3" />
+                                не отправлено
+                              </span>
+                            ) : mine ? (
                               <CheckCheck
                                 className={`h-3.5 w-3.5 ${
-                                  msg.status === 'READ' ? 'text-sky-500' : 'opacity-70'
+                                  msg.status === 'READ' ? (note ? 'text-sky-500' : 'text-white') : 'opacity-70'
                                 }`}
                               />
                             ) : null}
                           </p>
                         </div>
+                      </div>
                       </div>
                     );
                   })
@@ -1164,8 +1729,18 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
               </div>
 
               <div className="wa-composer relative z-10 px-2 py-2">
+                {showQuick ? (
+                  <QuickReplies
+                    query={quickQuery}
+                    onPick={pickQuickReply}
+                    onClose={() => {
+                      setQuickOpen(false);
+                      if (draft.startsWith('/')) setDraft('');
+                    }}
+                  />
+                ) : null}
                 {stickerOpen ? (
-                  <div className="mb-2 grid max-h-44 grid-cols-8 gap-1 overflow-y-auto rounded-xl border border-[#d1d7db] bg-white p-2 shadow-lg dark:border-[#222d34] dark:bg-[#111b21]">
+                  <div className="mb-2 grid max-h-44 grid-cols-8 gap-1 overflow-y-auto rounded-xl border border-[var(--color-line)] bg-white p-2 shadow-lg dark:bg-card">
                     {STICKERS.map((emoji) => (
                       <button
                         key={emoji}
@@ -1248,9 +1823,9 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
 
                 <form onSubmit={onSend} className="flex items-end gap-1.5">
                   {recording ? (
-                    <div className="flex min-h-[48px] flex-1 items-center gap-3 rounded-[24px] bg-white px-4 dark:bg-[#2a3942]">
+                    <div className="flex min-h-[48px] flex-1 items-center gap-3 rounded-[24px] bg-white px-4 dark:bg-ink-100">
                       <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
-                      <span className="text-sm font-medium text-ink-700 dark:text-[#e9edef]">
+                      <span className="text-sm font-medium text-ink-700 dark:text-ink-900">
                         {String(Math.floor(recordSecs / 60)).padStart(2, '0')}:
                         {String(recordSecs % 60).padStart(2, '0')}
                       </span>
@@ -1267,7 +1842,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                         type="button"
                         title="Отправить"
                         onClick={stopVoiceRecord}
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-600 text-white"
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-600 text-white"
                       >
                         <Square className="h-3.5 w-3.5 fill-current" />
                       </button>
@@ -1282,11 +1857,11 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                           setStickerOpen(false);
                           setAttachOpen((v) => !v);
                         }}
-                        className="mb-0.5 flex h-11 w-11 items-center justify-center rounded-full text-[#54656f] hover:bg-black/5 disabled:opacity-40 dark:text-[#aebac1]"
+                        className="mb-0.5 flex h-10 w-10 items-center justify-center rounded-xl text-ink-500 hover:bg-ink-100 hover:text-ink-900 disabled:opacity-40"
                       >
                         <Paperclip className="h-5 w-5" />
                       </button>
-                      <div className="flex min-h-[48px] flex-1 items-end rounded-[24px] bg-white px-2 dark:bg-[#2a3942]">
+                      <div className="flex min-h-[44px] flex-1 items-end rounded-xl border border-[var(--color-line)] bg-ink-50 px-2 transition focus-within:border-brand-400 focus-within:bg-card">
                         <button
                           type="button"
                           title="Стикеры"
@@ -1295,18 +1870,47 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                             setAttachOpen(false);
                             setStickerOpen((v) => !v);
                           }}
-                          className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-full text-[#54656f] hover:bg-black/5 disabled:opacity-40 dark:text-[#aebac1]"
+                          className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-full text-ink-600 hover:bg-black/5 disabled:opacity-40 dark:text-ink-600"
                         >
                           {stickerOpen ? <Smile className="h-5 w-5" /> : <Sticker className="h-5 w-5" />}
                         </button>
+                        <button
+                          type="button"
+                          title="Быстрые ответы"
+                          disabled={!canSend}
+                          onClick={() => {
+                            setAttachOpen(false);
+                            setStickerOpen(false);
+                            setQuickOpen((v) => !v);
+                          }}
+                          className={`mb-1.5 flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 disabled:opacity-40 ${
+                            showQuick ? 'text-amber-500' : 'text-ink-600 dark:text-ink-600'
+                          }`}
+                        >
+                          <Zap className="h-5 w-5" />
+                        </button>
                         <textarea
+                          ref={textareaRef}
                           value={draft}
                           onChange={(e) => setDraft(e.target.value)}
                           rows={1}
                           placeholder={canSend ? 'Введите сообщение' : 'Нет прав на отправку'}
                           disabled={!canSend}
-                          className="max-h-32 min-h-[48px] flex-1 resize-none bg-transparent px-1 py-3 text-sm text-ink-900 outline-none dark:text-[#e9edef]"
+                          className="max-h-32 min-h-[48px] flex-1 resize-none bg-transparent px-1 py-3 text-sm text-ink-900 outline-none dark:text-ink-900"
                           onKeyDown={(e) => {
+                            if (e.key === 'Escape' && showQuick) {
+                              setQuickOpen(false);
+                              if (draft.startsWith('/')) setDraft('');
+                              return;
+                            }
+                            if (e.key === 'Enter' && !e.shiftKey && draft.startsWith('/')) {
+                              // «/шаблон» + Enter inserts the first matching quick reply instead of sending.
+                              e.preventDefault();
+                              const needle = quickQuery.trim().toLowerCase();
+                              const match = loadQuickReplies().find((t) => t.toLowerCase().includes(needle));
+                              if (match) pickQuickReply(match);
+                              return;
+                            }
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
                               // Submit the form once (do not also call onSend — that double-sends).
@@ -1319,7 +1923,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                         <button
                           type="submit"
                           disabled={sending || !canSend}
-                          className="mb-0.5 flex h-11 w-11 items-center justify-center rounded-full bg-[#00a884] text-white disabled:opacity-50"
+                          className="mb-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white transition hover:bg-brand-700 disabled:opacity-50"
                         >
                           {sending ? (
                             <LoaderCircle className="h-5 w-5 animate-spin" />
@@ -1333,7 +1937,7 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
                           title="Голосовое"
                           disabled={!canSend || sending}
                           onClick={() => void startVoiceRecord()}
-                          className="mb-0.5 flex h-11 w-11 items-center justify-center rounded-full bg-[#00a884] text-white disabled:opacity-50"
+                          className="mb-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-brand-600 text-white transition hover:bg-brand-700 disabled:opacity-50"
                         >
                           {sending ? (
                             <LoaderCircle className="h-5 w-5 animate-spin" />
@@ -1350,6 +1954,26 @@ export function WazzupPanel({ token, canSend = true, onUnreadChange }: Props) {
           )}
         </section>
       </div>
+
+      {leadDrawerId ? (
+        <LeadDrawer
+          token={token}
+          leadId={leadDrawerId}
+          canAssign={canAssignLead}
+          onClose={() => setLeadDrawerId(null)}
+          onChanged={() => {
+            const id = selectedIdRef.current;
+            if (id) {
+              void fetchConversation(token, id)
+                .then((detail) => {
+                  if (selectedIdRef.current === id) setActive(detail);
+                })
+                .catch(() => undefined);
+            }
+            void refreshListSilent();
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={Boolean(pendingDeleteId)}

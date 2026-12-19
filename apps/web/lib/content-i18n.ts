@@ -1,5 +1,58 @@
 import type { Locale } from './i18n';
-import type { Course, FaqItem, Program } from './types';
+import { tuitionNote } from './tuition';
+import type { Branch, Course, FaqItem, Program } from './types';
+
+interface BranchTranslation {
+  name: string;
+  city: string;
+  address: string;
+  workHours?: string;
+}
+
+const BRANCH_TRANSLATIONS_RU: Record<string, BranchTranslation> = {
+  'stepnoy-4': {
+    name: 'Kadam English — Степной-4',
+    city: 'Караганда',
+    address: 'микрорайон Степной-4, 20',
+    workHours: 'Пн–Пт 09:00–18:00',
+  },
+  'karbysheva-15': {
+    name: 'CyberKids English Academy — Карбышева 15',
+    city: 'Караганда',
+    address: 'улица Карбышева, 15',
+    workHours: 'Пн–Пт 09:00–18:00',
+  },
+};
+
+const BRANCH_TRANSLATIONS_KK: Record<string, BranchTranslation> = {
+  'stepnoy-4': {
+    name: 'Kadam English — Степной-4',
+    city: 'Қарағанды',
+    address: 'Степной-4 шағын ауданы, 20',
+    workHours: 'Дс–Жм 09:00–18:00',
+  },
+  'karbysheva-15': {
+    name: 'CyberKids English Academy — Карбышева 15',
+    city: 'Қарағанды',
+    address: 'Карбышев көшесі, 15',
+    workHours: 'Дс–Жм 09:00–18:00',
+  },
+};
+
+const BRANCH_TRANSLATIONS_EN: Record<string, BranchTranslation> = {
+  'stepnoy-4': {
+    name: 'Kadam English — Stepnoy-4',
+    city: 'Karaganda',
+    address: 'Stepnoy-4 microdistrict, 20',
+    workHours: 'Mon–Fri 09:00–18:00',
+  },
+  'karbysheva-15': {
+    name: 'CyberKids English Academy — Karbysheva 15',
+    city: 'Karaganda',
+    address: 'Karbysheva street, 15',
+    workHours: 'Mon–Fri 09:00–18:00',
+  },
+};
 
 interface CourseTranslation {
   title: string;
@@ -15,12 +68,19 @@ const COURSE_TRANSLATIONS: Record<string, CourseTranslation> = {
     description:
       'Сабақтар абакустан ауызша санауға біртіндеп көшуге құрылған. Бала зейінін, есте сақтауын және ақпаратты өңдеу жылдамдығын жаттықтырады. Нақты жас топтары мен кестені филиалда нақтылаңыз.',
   },
-  robototehnika: {
-    title: 'Робототехника',
+  informatika: {
+    title: 'Информатика',
     shortDescription:
-      'Роботтарды құрастыру және бағдарламалау: механикадан алғашқы алгоритмдерге дейін.',
+      'Компьютермен жұмыс: ПК негіздері, файлдар, браузер және қауіпсіз интернет.',
     description:
-      'Бала модель құрастырып, командада жұмыс істеуді үйренетін және роботтың әрекетін бағдарламалайтын практикалық сабақтар. Бағыт инженерия және алгоритмдік ойлау негіздерімен таныстырады.',
+      'Балаларға арналған практикалық информатика: компьютер құрылымы, мәтін теру, файлдар мен қалталар, браузер, презентация негіздері және желідегі қауіпсіз мінез-құлық. Мектеп информатикасына дайындыққа көмектесеміз.',
+  },
+  robototehnika: {
+    title: 'Информатика',
+    shortDescription:
+      'Компьютермен жұмыс: ПК негіздері, файлдар, браузер және қауіпсіз интернет.',
+    description:
+      'Балаларға арналған практикалық информатика: компьютер құрылымы, мәтін теру, файлдар мен қалталар, браузер, презентация негіздері және желідегі қауіпсіз мінез-құлық.',
   },
   'angliyskiy-yazyk': {
     title: 'Ағылшын тілі',
@@ -61,10 +121,15 @@ const PROGRAM_TRANSLATIONS: Record<string, ProgramTranslation> = {
     description:
       'Бірінші саты: абакуспен танысу, қарапайым амалдар, зейінді жаттықтыру. Ұзақтығы мен кестесі филиалмен келісіледі.',
   },
-  'robototehnika-startovyy-modul': {
-    title: 'Робототехника — бастапқы модуль',
+  'informatika-startovyy-modul': {
+    title: 'Информатика — бастапқы модуль',
     description:
-      'Қарапайым модельдерді құрастыру және алғашқы бағдарламалар. Дайындығы жоқ балаларға қолайлы.',
+      'Компьютермен танысу, негізгі бағдарламалар және қауіпсіз интернет. Тәжірибесі жоқ балаларға қолайлы.',
+  },
+  'robototehnika-startovyy-modul': {
+    title: 'Информатика — бастапқы модуль',
+    description:
+      'Компьютермен танысу, негізгі бағдарламалар және қауіпсіз интернет. Тәжірибесі жоқ балаларға қолайлы.',
   },
   'angliyskiy-yazyk-obschiy-kurs': {
     title: 'Ағылшын тілі — жалпы курс',
@@ -100,7 +165,7 @@ const FAQ_TRANSLATIONS: Record<string, { question: string; answer: string }> = {
   'Сколько стоит обучение?': {
     question: 'Оқу қанша тұрады?',
     answer:
-      'Баға бағытқа, филиалға және сабақ форматына байланысты. Нақты бағаны менеджер кеңестен кейін хабарлайды — біз ескірген тарифтерді жарияламаймыз.',
+      'Ақылы оқу — айына 20 000 ₸. OQU ваучері тек ағылшын тілі мен бағдарламалауда: ваучермен тегін.',
   },
   'Можно ли заниматься онлайн?': {
     question: 'Онлайн оқуға бола ма?',
@@ -134,11 +199,17 @@ const COURSE_TRANSLATIONS_EN: Record<string, CourseTranslation> = {
     description:
       'Classes move gradually from the abacus to mental calculation. Children train attention, memory and processing speed. Exact age groups and timetable are confirmed at the branch.',
   },
-  robototehnika: {
-    title: 'Robotics',
-    shortDescription: 'Building and programming robots: from mechanics to first algorithms.',
+  informatika: {
+    title: 'Computer literacy',
+    shortDescription: 'Working with a PC: basics, files, browser and safe internet use.',
     description:
-      'Hands-on classes where a child assembles models, works in a team and programmes robot behaviour. The direction introduces engineering and algorithmic thinking.',
+      'Practical computer classes for children: how a PC works, typing, files and folders, browser, presentation basics and safe online behaviour. Helps prepare for school IT classes.',
+  },
+  robototehnika: {
+    title: 'Computer literacy',
+    shortDescription: 'Working with a PC: basics, files, browser and safe internet use.',
+    description:
+      'Practical computer classes for children: how a PC works, typing, files and folders, browser, presentation basics and safe online behaviour.',
   },
   'angliyskiy-yazyk': {
     title: 'English',
@@ -172,9 +243,13 @@ const PROGRAM_TRANSLATIONS_EN: Record<string, ProgramTranslation> = {
     description:
       'First stage: introduction to the abacus, simple operations, attention training. Duration and timetable are agreed with the branch.',
   },
+  'informatika-startovyy-modul': {
+    title: 'Computer literacy — starter module',
+    description: 'Introduction to the PC, basic apps and safe internet. Suitable for beginners.',
+  },
   'robototehnika-startovyy-modul': {
-    title: 'Robotics — starter module',
-    description: 'Building basic models and first programmes. Suitable for children with no prior experience.',
+    title: 'Computer literacy — starter module',
+    description: 'Introduction to the PC, basic apps and safe internet. Suitable for beginners.',
   },
   'angliyskiy-yazyk-obschiy-kurs': {
     title: 'English — general course',
@@ -208,7 +283,7 @@ const FAQ_TRANSLATIONS_EN: Record<string, { question: string; answer: string }> 
   'Сколько стоит обучение?': {
     question: 'How much does it cost?',
     answer:
-      'Fees depend on the direction, branch and format. A manager will confirm the current price after a consultation — we do not publish outdated rates.',
+      'Tuition is 20,000 ₸ per month. An OQU voucher is free only for English and programming. The other directions are paid only.',
   },
   'Можно ли заниматься онлайн?': {
     question: 'Can we study online?',
@@ -242,14 +317,24 @@ export function localizeCourse(course: Course, locale: Locale): Course {
   return { ...course, ...translation };
 }
 
-export function localizeProgram(program: Program, locale: Locale): Program {
-  if (locale === 'ru') return program;
+export function localizeProgram(program: Program, locale: Locale, courseSlug?: string): Program {
+  const priceNote = courseSlug ? tuitionNote(locale, courseSlug) : program.priceNote;
+  if (locale === 'ru') return { ...program, priceNote };
   const translation = (locale === 'en' ? PROGRAM_TRANSLATIONS_EN : PROGRAM_TRANSLATIONS)[program.slug];
-  if (!translation) return program;
-  return { ...program, ...translation };
+  return {
+    ...program,
+    ...(translation ?? {}),
+    priceNote,
+  };
 }
 
+const FEE_FAQ_RU =
+  'Обучение — 20 000 ₸ в месяц. Ваучер OQU бесплатно только на английском языке и программировании. Ментальная арифметика, информатика, подготовка к школе и шахматы — только платно.';
+
 export function localizeFaq(item: FaqItem, locale: Locale): FaqItem {
+  if (item.question === 'Сколько стоит обучение?' && locale === 'ru') {
+    return { ...item, answer: FEE_FAQ_RU };
+  }
   if (locale === 'ru') return item;
   const translation = (locale === 'en' ? FAQ_TRANSLATIONS_EN : FAQ_TRANSLATIONS)[item.question];
   const categoryMap = locale === 'en' ? CATEGORY_TRANSLATIONS_EN : CATEGORY_TRANSLATIONS;
@@ -257,10 +342,41 @@ export function localizeFaq(item: FaqItem, locale: Locale): FaqItem {
   return translation ? { ...item, ...translation, category } : { ...item, category };
 }
 
-export function localizeBranchName(name: string, locale: Locale): string {
+export function localizeBranchName(name: string, locale: Locale, slug?: string): string {
+  if (slug) return localizeBranch({ name, slug } as Branch, locale).name;
   if (locale === 'ru') return name;
   if (locale === 'en') {
     return name.replace(/^Филиал\s*№\s*/i, 'Branch #').replace(/^Филиал\s+/i, 'Branch ');
   }
   return name.replace(/^Филиал\s*№\s*/i, '№').replace(/^Филиал\s+/i, '') + ' филиал';
+}
+
+/** Localize branch fields for RU / KK / EN. */
+export function localizeBranch<T extends Pick<Branch, 'name' | 'slug'> & Partial<Branch>>(
+  branch: T,
+  locale: Locale,
+): T {
+  const map =
+    locale === 'en'
+      ? BRANCH_TRANSLATIONS_EN
+      : locale === 'kk'
+        ? BRANCH_TRANSLATIONS_KK
+        : BRANCH_TRANSLATIONS_RU;
+  const t = map[branch.slug];
+  if (!t) {
+    if (locale === 'ru') return branch;
+    return { ...branch, name: localizeBranchName(branch.name, locale) };
+  }
+  return {
+    ...branch,
+    name: t.name,
+    ...(branch.city !== undefined ? { city: t.city } : {}),
+    ...(branch.address !== undefined ? { address: t.address } : {}),
+    ...(branch.workHours !== undefined && t.workHours ? { workHours: t.workHours } : {}),
+  };
+}
+
+export function formatBranchAddress(branch: Pick<Branch, 'city' | 'address'>, locale: Locale): string {
+  const localized = localizeBranch(branch as Branch, locale);
+  return [localized.city, localized.address].filter(Boolean).join(', ');
 }

@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { LANGUAGES, LEAD_SOURCES, LEAD_STATUSES } from '../enums';
+import {
+  LANGUAGES,
+  LEAD_LOST_REASON_CODES,
+  LEAD_PAYMENT_PATHS,
+  LEAD_SOURCES,
+  LEAD_STATUSES,
+  LEAD_WON_REASON_CODES,
+} from '../enums';
 import { isValidPhone } from '../utils';
 
 export const phoneSchema = z
@@ -63,6 +70,9 @@ export const leadStatusUpdateSchema = z.object({
   status: z.enum(LEAD_STATUSES),
   note: optionalText(500),
   lostReason: optionalText(500),
+  lostReasonCode: z.enum(LEAD_LOST_REASON_CODES).optional(),
+  paymentPath: z.enum(LEAD_PAYMENT_PATHS).optional(),
+  wonReasonCode: z.enum(LEAD_WON_REASON_CODES).optional(),
 });
 
 export type LeadStatusUpdateInput = z.infer<typeof leadStatusUpdateSchema>;

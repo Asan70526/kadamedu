@@ -58,7 +58,6 @@ const CONVERSATION_INCLUDE = {
       aiGenerated: true,
     },
   },
-  _count: { select: { messages: true, suggestions: true } },
 } satisfies Prisma.ConversationInclude;
 
 export const conversationListQuerySchema = z.object({

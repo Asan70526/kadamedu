@@ -12,9 +12,15 @@ import { AutomationService } from './automation.service';
 export class AutomationController {
   constructor(private readonly automation: AutomationService) {}
 
-  @Get('rules')
+  @Get()
   @RequirePermissions('automation:read')
   list() {
+    return this.automation.list();
+  }
+
+  @Get('rules')
+  @RequirePermissions('automation:read')
+  listRules() {
     return this.automation.list();
   }
 

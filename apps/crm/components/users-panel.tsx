@@ -129,7 +129,7 @@ export function UsersPanel({ token, canWrite }: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-extrabold text-ink-900">Пользователи</h1>
+          <h1 className="text-xl font-semibold text-ink-900">Пользователи</h1>
           <p className="text-sm text-ink-500">Всего: {total}</p>
         </div>
         {canWrite ? (
@@ -267,7 +267,7 @@ export function UsersPanel({ token, canWrite }: Props) {
           >
             <div className="flex items-center justify-between border-b border-ink-200 px-5 py-4">
               <div>
-                <h2 className="text-lg font-extrabold text-ink-900">Редактирование</h2>
+                <h2 className="text-lg font-semibold text-ink-900">Редактирование</h2>
                 <p className="text-xs text-ink-500">{editing.email}</p>
               </div>
               <button type="button" onClick={() => setEditing(null)} className="rounded-full p-2 hover:bg-ink-100">
