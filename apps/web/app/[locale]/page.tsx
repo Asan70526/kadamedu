@@ -71,7 +71,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   return (
     <div className="home-night-sky">
-      <section className="relative isolate overflow-hidden border-b border-ink-200 bg-transparent text-ink-900 dark:border-transparent">
+      <section className="relative isolate overflow-hidden bg-transparent text-ink-900">
         <div aria-hidden="true" className="pointer-events-none absolute -inset-y-14 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
           style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)' }} />
         <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-10 lg:py-14">
