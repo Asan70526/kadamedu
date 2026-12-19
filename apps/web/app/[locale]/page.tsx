@@ -75,18 +75,16 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
       <section className="relative isolate overflow-hidden bg-transparent text-ink-900">
         <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
           style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)', maskImage: 'linear-gradient(#000 0%, #000 62%, transparent 100%)' }} />
-        <div className="container-page grid items-start gap-x-10 gap-y-6 py-9 sm:py-12 lg:grid-cols-[0.88fr_1.12fr] lg:gap-y-8 lg:py-14">
-          <div className="min-w-0 lg:col-span-2">
+        <div className="container-page grid items-start gap-6 py-9 sm:py-12 lg:grid-cols-[minmax(0,1.04fr)_minmax(0,0.96fr)] lg:items-center lg:gap-7 lg:py-14">
+          <div className="min-w-0">
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
-            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.25rem,4.55vw,4.5rem)]">
+            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.125rem,3.5vw,2.875rem)]">
               {heroTitleBreak < 0 ? home.title : <>
                 {home.title.slice(0, heroTitleBreak + 1)}<br className="hidden lg:block" />
                 {home.title.slice(heroTitleBreak + 1)}
               </>}
             </h1>
-          </div>
-          <div className="self-center">
-            <p className="text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
+            <p className="mt-4 text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.pick}
@@ -105,7 +103,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
               <span className="absolute bottom-0 left-[10%] text-[0.65rem] text-violet-200 opacity-60">✦</span>
             </span>
             <Image src="/home-classroom.webp" alt="" width={1536} height={1024} priority
-              sizes="(min-width: 1180px) 620px, (min-width: 1024px) 54vw, 100vw"
+              sizes="(min-width: 1180px) 530px, (min-width: 1024px) 47vw, 100vw"
               className="relative block h-auto w-full rounded-3xl border border-ink-200 object-contain shadow-soft sm:rounded-[2rem]" unoptimized />
             <figcaption className="relative mt-2 text-right text-sm font-medium text-ink-600">{home.photo}</figcaption>
           </figure>
