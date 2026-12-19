@@ -71,19 +71,19 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   return (
     <>
-      <section className="overflow-hidden bg-[#102038] text-white">
+      <section className="overflow-hidden border-b border-ink-200 bg-[#f6f9ff] text-ink-900 dark:bg-[#121d31]">
         <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:py-14">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[.11em] text-slate-200 sm:text-sm">{home.eyebrow}</p>
+            <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
             <h1 className="mt-4 max-w-3xl text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
               {home.title}
             </h1>
-            <p className="mt-5 text-base text-slate-100 sm:text-xl">{home.subtitle}</p>
+            <p className="mt-5 text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+              <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.pick}
               </Link>
-              <Link href="#home-oqu" className="rounded-xl border border-white/80 px-5 py-3.5 text-sm font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+              <Link href="#home-oqu" className="rounded-xl border border-ink-300 bg-card px-5 py-3.5 text-sm font-bold text-ink-900 hover:border-brand-500 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.voucher}
               </Link>
             </div>
@@ -105,7 +105,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
       <section className="container-page py-10 sm:py-12" aria-labelledby="home-directions-title">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 id="home-directions-title" className="text-3xl font-extrabold tracking-tight text-ink-950 sm:text-4xl">
+          <h2 id="home-directions-title" className="text-3xl font-extrabold tracking-tight text-ink-900 sm:text-4xl">
             {courses.length === 6 ? home.directions : dict.home.directionsTitle}
           </h2>
           <Link href={`/${locale}/directions`} className="font-bold text-brand-700">{dict.common.allDirections}</Link>
@@ -117,7 +117,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 className="group relative flex min-h-28 min-w-0 items-center justify-between gap-3 rounded-2xl border border-ink-200 bg-card p-4 hover:border-brand-400 focus-visible:outline-2 focus-visible:outline-brand-600 sm:min-h-32 sm:p-5">
                 <div className="min-w-0">
                   {supportsOquVoucher(course.slug) ? <span className="mb-2 inline-block rounded-full bg-[#1d46df] px-2.5 py-1 text-xs font-bold text-white">OQU</span> : null}
-                  <h3 className="text-lg leading-tight font-extrabold text-ink-950 group-hover:text-brand-700 sm:text-xl">{course.title}</h3>
+                  <h3 className="text-lg leading-tight font-extrabold text-ink-900 group-hover:text-brand-700 sm:text-xl">{course.title}</h3>
                 </div>
                 <span className="shrink-0 rounded-xl bg-brand-50 p-3 text-brand-700">
                   <CourseIcon name={course.icon} className="size-7 sm:size-9" />
