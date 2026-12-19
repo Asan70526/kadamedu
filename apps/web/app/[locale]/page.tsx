@@ -97,12 +97,12 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
             </div>
           </div>
           <figure className="relative m-0 mt-2 min-w-0 sm:mt-0">
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0 hidden text-sky-200 dark:block">
+            <span aria-hidden="true" className="home-photo-stars pointer-events-none absolute inset-0 text-[#557db8] dark:text-sky-200">
               <span className="absolute -left-2 -top-4 text-[0.9rem] opacity-75 sm:-left-5">✦</span>
               <span className="absolute left-[24%] -top-5 text-[0.5rem] opacity-65">✦</span>
-              <span className="absolute right-[13%] -top-5 text-xs text-violet-200 opacity-75">✦</span>
+              <span className="absolute right-[13%] -top-5 text-xs text-[#7564b6] dark:text-violet-200 opacity-75">✦</span>
               <span className="absolute -right-2 top-[39%] text-[0.7rem] opacity-70 sm:-right-4">✦</span>
-              <span className="absolute bottom-0 left-[10%] text-[0.65rem] text-violet-200 opacity-60">✦</span>
+              <span className="absolute bottom-0 left-[10%] text-[0.65rem] text-[#7564b6] dark:text-violet-200 opacity-60">✦</span>
             </span>
             <Image src="/home-classroom.webp" alt="" width={1536} height={1024} priority
               sizes="(min-width: 1180px) 530px, (min-width: 1024px) 47vw, 100vw"
