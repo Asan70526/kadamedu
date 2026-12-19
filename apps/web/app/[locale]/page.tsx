@@ -81,7 +81,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
             <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
             <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.125rem,3.1vw,2.625rem)]">
               {heroTitleBreak < 0 ? home.title : <>
-                {home.title.slice(0, heroTitleBreak + 1)}<br className="hidden lg:block" />
+                <span className="whitespace-nowrap">{home.title.slice(0, heroTitleBreak + 1)}</span><br className="hidden lg:block" />
                 {home.title.slice(heroTitleBreak + 1, heroTitleLastBreak)}<br className="hidden lg:block" />
                 {home.title.slice(heroTitleLastBreak)}
               </>}
