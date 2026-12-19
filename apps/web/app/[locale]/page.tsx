@@ -47,6 +47,8 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
     fetchLiveOrDemoGroupsOverview(API_URL),
   ]);
   const home = homeDesignCopy[locale];
+  const heroTitleBreak = locale === 'ru' ? home.title.indexOf(', ') : -1;
+  const heroTitleLastBreak = heroTitleBreak < 0 ? -1 : home.title.lastIndexOf(' ');
   const finderBranches = content.branches.map((branch) => ({ slug: branch.slug, label: localizeBranch(branch, locale).name }));
   // A fallback snapshot must not be presented as current availability.
   const finderGroups = groupsOverview.syncedAt ? groupsOverview.groups
@@ -71,28 +73,42 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
   return (
     <>
-      <section className="overflow-hidden bg-[#102038] text-white">
-        <div className="container-page grid items-center gap-8 py-9 sm:py-12 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:py-14">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[.11em] text-slate-200 sm:text-sm">{home.eyebrow}</p>
-            <h1 className="mt-4 max-w-3xl text-[clamp(2.25rem,4.55vw,4.5rem)] leading-[1.04] font-extrabold tracking-[-.043em]">
-              {home.title}
+      <section className="relative isolate overflow-hidden bg-transparent text-ink-900">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-2/3 opacity-85 max-lg:top-1/3 max-lg:w-full dark:hidden"
+          style={{ background: 'radial-gradient(ellipse at 80% 42%, var(--color-brand-200) 0%, transparent 62%), radial-gradient(ellipse at 68% 94%, color-mix(in srgb, #a78bfa 27%, transparent) 0%, transparent 53%)', maskImage: 'linear-gradient(#000 0%, #000 62%, transparent 100%)' }} />
+        <div className="container-page grid items-start gap-6 py-9 sm:py-12 lg:grid-cols-[minmax(0,1.04fr)_minmax(0,0.96fr)] lg:items-center lg:gap-7 lg:py-14">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-[.11em] text-brand-700 sm:text-sm">{home.eyebrow}</p>
+            <h1 className="mt-4 text-[clamp(1.875rem,7.8vw,2.25rem)] leading-[1.04] font-extrabold tracking-[-.043em] sm:text-[clamp(2.125rem,3.1vw,2.625rem)]">
+              {heroTitleBreak < 0 ? home.title : <>
+                <span className="whitespace-nowrap">{home.title.slice(0, heroTitleBreak + 1)}</span><br className="hidden lg:block" />
+                {home.title.slice(heroTitleBreak + 1, heroTitleLastBreak)}<br className="hidden lg:block" />
+                {home.title.slice(heroTitleLastBreak)}
+              </>}
             </h1>
-            <p className="mt-5 text-base text-slate-100 sm:text-xl">{home.subtitle}</p>
+            <p className="mt-4 text-base text-ink-600 sm:text-xl">{home.subtitle}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+              <Link href="#find-group" className="rounded-xl bg-[#214bee] px-5 py-3.5 text-sm font-bold text-white hover:bg-[#315afa] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.pick}
               </Link>
-              <Link href="#home-oqu" className="rounded-xl border border-white/80 px-5 py-3.5 text-sm font-bold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+              <Link href="#home-oqu" className="rounded-xl border border-ink-300 bg-card px-5 py-3.5 text-sm font-bold text-ink-900 hover:border-brand-500 hover:bg-brand-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-brand-500">
                 {home.voucher}
               </Link>
             </div>
           </div>
-          <div className="relative mt-1 aspect-3/2 min-w-0 overflow-hidden rounded-3xl sm:mt-0 sm:rounded-[2rem]">
-            <Image src="/home-classroom.webp" alt="" fill priority
-              sizes="(min-width: 1024px) 47vw, 100vw" className="object-cover" unoptimized />
-            <span className="absolute bottom-3 right-3 rounded-md bg-black/65 px-2 py-1 text-xs font-medium text-white">{home.photo}</span>
-          </div>
+          <figure className="relative m-0 mt-2 min-w-0 sm:mt-0">
+            <span aria-hidden="true" className="home-photo-stars pointer-events-none absolute inset-0 text-[#557db8] dark:text-sky-200">
+              <span className="absolute -left-2 -top-4 text-[0.9rem] opacity-75 sm:-left-5">✦</span>
+              <span className="absolute left-[24%] -top-5 text-[0.5rem] opacity-65">✦</span>
+              <span className="absolute right-[13%] -top-5 text-xs text-[#7564b6] dark:text-violet-200 opacity-75">✦</span>
+              <span className="absolute -right-2 top-[39%] text-[0.7rem] opacity-70 sm:-right-4">✦</span>
+              <span className="absolute bottom-0 left-[10%] text-[0.65rem] text-[#7564b6] dark:text-violet-200 opacity-60">✦</span>
+            </span>
+            <Image src="/home-classroom.webp" alt="" width={1536} height={1024} priority
+              sizes="(min-width: 1180px) 530px, (min-width: 1024px) 47vw, 100vw"
+              className="relative block h-auto w-full rounded-3xl border border-ink-200 object-contain shadow-soft sm:rounded-[2rem]" unoptimized />
+            <figcaption className="relative mt-2 text-right text-sm font-medium text-ink-600">{home.photo}</figcaption>
+          </figure>
         </div>
       </section>
 
@@ -105,7 +121,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
       <section className="container-page py-10 sm:py-12" aria-labelledby="home-directions-title">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 id="home-directions-title" className="text-3xl font-extrabold tracking-tight text-ink-950 sm:text-4xl">
+          <h2 id="home-directions-title" className="text-3xl font-extrabold tracking-tight text-ink-900 sm:text-4xl">
             {courses.length === 6 ? home.directions : dict.home.directionsTitle}
           </h2>
           <Link href={`/${locale}/directions`} className="font-bold text-brand-700">{dict.common.allDirections}</Link>
@@ -117,7 +133,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 className="group relative flex min-h-28 min-w-0 items-center justify-between gap-3 rounded-2xl border border-ink-200 bg-card p-4 hover:border-brand-400 focus-visible:outline-2 focus-visible:outline-brand-600 sm:min-h-32 sm:p-5">
                 <div className="min-w-0">
                   {supportsOquVoucher(course.slug) ? <span className="mb-2 inline-block rounded-full bg-[#1d46df] px-2.5 py-1 text-xs font-bold text-white">OQU</span> : null}
-                  <h3 className="text-lg leading-tight font-extrabold text-ink-950 group-hover:text-brand-700 sm:text-xl">{course.title}</h3>
+                  <h3 className="text-lg leading-tight font-extrabold text-ink-900 group-hover:text-brand-700 sm:text-xl">{course.title}</h3>
                 </div>
                 <span className="shrink-0 rounded-xl bg-brand-50 p-3 text-brand-700">
                   <CourseIcon name={course.icon} className="size-7 sm:size-9" />

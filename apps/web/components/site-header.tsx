@@ -39,7 +39,7 @@ export function SiteHeader({ locale, dict, orgName }: SiteHeaderProps) {
 
   return (
     <header className="sticky top-0 z-50 border-b border-ink-100/90 bg-card/90 backdrop-blur-xl">
-      <div className="container-page flex h-14 items-center justify-between gap-3 sm:h-16 lg:h-20 lg:gap-4">
+      <div className="container-page flex h-14 items-center justify-between gap-3 sm:h-16 xl:h-20 xl:gap-4 xl:[max-width:1280px]">
         <Link href={hrefFor('')} className="group flex min-w-0 shrink-0 items-center gap-2.5 sm:gap-3" aria-label={orgName}>
           <BrandLogo size={36} priority className="shadow-sm transition group-hover:opacity-90" />
           <span className="min-w-0 leading-tight">
@@ -52,12 +52,12 @@ export function SiteHeader({ locale, dict, orgName }: SiteHeaderProps) {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-0.5 lg:flex" aria-label={dict.common.menu}>
+        <nav className="hidden shrink-0 items-center gap-0.5 xl:flex" aria-label={dict.common.menu}>
           {navItems.map((item) => (
             <Link
               key={item.path || 'home'}
               href={hrefFor(item.path)}
-              className={`rounded-full px-3 py-2 text-[0.83rem] font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-2 text-[0.83rem] 2xl:px-3 font-semibold transition ${
                 isActive(item.path)
                   ? 'bg-brand-50 text-brand-700'
                   : 'text-ink-600 hover:bg-ink-50 hover:text-ink-900'
@@ -68,7 +68,7 @@ export function SiteHeader({ locale, dict, orgName }: SiteHeaderProps) {
           ))}
         </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div
             className="hidden items-center rounded-full border border-ink-200 p-0.5 text-[0.7rem] font-bold md:flex"
             role="group"
@@ -102,7 +102,7 @@ export function SiteHeader({ locale, dict, orgName }: SiteHeaderProps) {
           {!hideBookCta ? (
             <Link
               href={hrefFor('/contacts#lead')}
-              className="group hidden items-center gap-2 rounded-full bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm shadow-brand-600/20 transition hover:bg-brand-700 lg:inline-flex"
+              className="group hidden items-center gap-2 rounded-full bg-brand-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm shadow-brand-600/20 transition hover:bg-brand-700 xl:inline-flex whitespace-nowrap"
             >
               {dict.common.book}
               <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden />

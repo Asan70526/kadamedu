@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Manrope } from 'next/font/google';
+import { Manrope, Noto_Sans } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
 import { PUBLIC_SITE_URL } from '@/lib/site-url';
 import './globals.css';
@@ -7,11 +7,18 @@ import './globals.css';
 const siteUrl = PUBLIC_SITE_URL;
 
 const manrope = Manrope({
-  // cyrillic-ext covers Kazakh letters (Қ, Ә, Ғ, Ң, Ү, Ұ, Ө, Һ, І)
   subsets: ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext'],
   display: 'swap',
   variable: '--font-manrope',
   preload: true,
+});
+
+// Applied only inside the Kazakh locale so whole words use a single font.
+const kazakhSans = Noto_Sans({
+  subsets: ['latin', 'cyrillic', 'cyrillic-ext'],
+  display: 'swap',
+  variable: '--font-kazakh',
+  preload: false,
 });
 
 const THEME_BOOTSTRAP = `(function(){try{var t=localStorage.getItem('kadamedu-theme');if(t==='dark'){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark';document.documentElement.dataset.theme='dark';}}catch(e){}})();`;
@@ -46,7 +53,7 @@ export const viewport: Viewport = {
 /** Avoid headers() here — it forced full-app dynamic SSR and hurt TTFB/LCP. */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ru" className={manrope.variable} suppressHydrationWarning>
+    <html lang="ru" className={`${manrope.variable} ${kazakhSans.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
       </head>

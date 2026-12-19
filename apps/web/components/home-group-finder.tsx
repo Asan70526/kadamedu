@@ -59,7 +59,7 @@ export function HomeGroupFinder({ locale, courses, branches, groups }: {
   return (
     <section id="find-group" className="container-page scroll-mt-24 pt-6 sm:pt-8" aria-labelledby={`${formId}-title`}>
       <div className="rounded-[1.5rem] border border-ink-200 bg-card p-5 shadow-sm sm:p-7">
-        <h2 id={`${formId}-title`} className="text-2xl font-extrabold tracking-tight text-ink-950 sm:text-3xl">{copy.pick}</h2>
+        <h2 id={`${formId}-title`} className="text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">{copy.pick}</h2>
         <form onSubmit={submit} className="mt-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1.15fr_1.2fr_1fr_auto]">
           {fields.map(({ key, label, choices }) => (
             <label key={key} className="grid min-w-0 gap-1.5 text-sm font-semibold text-ink-800">
